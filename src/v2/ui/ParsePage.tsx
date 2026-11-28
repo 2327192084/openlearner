@@ -36,7 +36,7 @@ import { ConvertPanel } from './ConvertPanel.tsx';
 import { EnginePicker } from './EnginePicker.tsx';
 import { defaultEngine, engineLabel, reconcileEngine, type MinerUEngine } from './engine-choice.ts';
 import type { MinerURunner } from '@/core/mineru/runner.ts';
-import type { CloudJobService } from '@/core/mineru/cloud-jobs.ts';
+import { shouldPoll, type CloudJobService } from '@/core/mineru/cloud-jobs.ts';
 import { EmptyCard } from './EmptyCard.tsx';
 import { IconSources } from './icons.tsx';
 import './parse-page.css';
@@ -296,6 +296,45 @@ export function ParsePage({
     /* 选中了不支持的种类 → 不当作 current，页面上给一句说明 */
     return eligibleKind(s.kind) ? s : null;
   }, [sources, picked]);
+
+  /**
+   * 有未收尾的云端任务时，把选择器切回「MinerU 云端解析」（2026-11-29）。
+   *
+   * ## 为什么需要这一条
+   *
+   * 引擎选择**不持久化** —— 每次进页面按规则重新算，常规情况默认本机，
+   * 这是对的（不该把上一次的选择强加给下一份资料）。但云端任务是持久化的：
+   * 关掉应用重开时，那份 batch 可能还在 mineru.net 上跑（并且**已经计费**）。
+   *
+   * 如果不管，用户重开后看到的是「本机 MinerU」+ 一个空闲面板，那条正在跑的
+   * 任务就再也看不见了 —— 铁律①「页面加载即恢复」等于形同虚设。
+   *
+   * 所以：只要这份资料有一条「未收尾」的云端记录（还在跑，或已跑完但结果
+   * 没落库），就把引擎切成云端，让 ConvertPanel 的恢复 effect 接手续跑。
+   *
+   * ## 为什么依赖里没有 engine
+   *
+   * 只在「换资料 / 重进页面 / 云端可用性变了」时判断一次。依赖 engine 的话
+   * 用户手动切回本机后会被立刻拽回云端，变成点了没反应。
+   */
+  const cloudJobs = cloud?.jobs;
+  useEffect(() => {
+    if (!cloudJobs || !mineruCloudAvailable || !picked) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const job = await cloudJobs.get(picked);
+        if (cancelled || !job || job.ingested) return;
+        /* done 但没落库也算未收尾 —— 那是最亏的一种（结果已经付过钱） */
+        if (shouldPoll(job) || job.state === 'done') setEngine('cloud');
+      } catch {
+        /* 读不出任务记录就按没有处理：不影响本机解析 */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudJobs, mineruCloudAvailable, picked]);
 
   /**
    * 排序：**还没解析完的排前面**。

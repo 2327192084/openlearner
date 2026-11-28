@@ -951,7 +951,18 @@ export function ConvertPanel({
           <p className="convert-panel__unavail-title">{unavailableTitle}</p>
           <p className="convert-panel__hint">{unavailableReason}</p>
         </div>
-      ) : isMineruCloud && cloudBlockedReason ? (
+      ) : isMineruCloud &&
+        cloudBlockedReason &&
+        /*
+         * 只在「还没开始」时挡（2026-11-29）。
+         *
+         * 刚解析完那一瞬间 textStatus 已经变成 ready，`cloudBlockedReason`
+         * 立刻变成「这份资料不需要云端解析」—— 于是界面在**刚成功之后**
+         * 又给一句「不需要」，把自己刚做完的事否掉了（截图里就是这样：
+         * 上面写着「已转好 3 / 3 页」，下面接着说「这份资料不需要云端解析」）。
+         * 失败态里也留着，因为那时用户要改的是页范围，按钮仍在。
+         */
+        (phase.kind === 'idle' || (phase.kind === 'failed' && phase.trouble === 'invalid-range')) ? (
         /*
          * 入口只对「没有文字层的 PDF」开放（方案第 3 节）。
          * 不合适的资料就把按钮换成一句说明 —— 点了才报错是假开关。

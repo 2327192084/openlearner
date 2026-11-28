@@ -441,7 +441,20 @@ const openleanerApi = Object.freeze({
      * 渲染进程没有 fs 权限，file:// 读 userData 又会被 CSP 拦，
      * data URI 是唯一不需要放宽边界的方式。
      */
-    readFigure: (dir, name) => ipcRenderer.invoke('openleaner:mineru-cloud-figure', { dir, name }),
+    /*
+     * 收**一个对象** `{ dir, name }`，与渲染侧的 `MineruCloudTransport` 对齐
+     * （2026-11-29 真跑抓到的 bug：这里原先写成 `(dir, name)` 两个位置参数，
+     * 而调用方按 `readFigure({ dir, name })` 传，主进程拿到的是
+     * `{ dir: {dir, name}, name: undefined }`，于是每张图都回
+     * 「缺少图片目录或文件名」—— 89 张插图一张都没取回来。）
+     */
+    readFigure: (request) => {
+      const input = request && typeof request === 'object' ? request : {};
+      return ipcRenderer.invoke('openleaner:mineru-cloud-figure', {
+        dir: input.dir,
+        name: input.name,
+      });
+    },
   }),
 });
 
