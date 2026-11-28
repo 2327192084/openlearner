@@ -107,6 +107,19 @@
   border-radius: var(--radius-xs);
 }
 
+/*
+ * 云端解析的 Token 输入框（2026-11-29）。
+ *
+ * 复用 .mineru-path__row 的排布（与上面那行路径同构），只额外让它能撑开。
+ * 用 type=password：Token 是能花钱的凭据，默认不回显明文。
+ */
+.mineru-token__input {
+  flex: 1 1 260px;
+  min-width: 0;
+  font-family: ui-monospace, 'Cascadia Code', Consolas, monospace;
+  font-size: var(--fs-xs);
+}
+
 /* 命令块：等宽 + 可复制 */
 .mineru-cmd {
   display: flex;

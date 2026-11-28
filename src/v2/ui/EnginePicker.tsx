@@ -24,6 +24,20 @@
  * 尤其「不出插图」这条：MinerU 会切图写回，阅读器有「这一页有哪些插图」、
  * 图文页能点开原图。走云 OCR 这条路，那些会整段失效。
  * **必须在选之前就说**，不能等解析完让用户发现图没了。
+ *
+ * ## 第三条路（2026-11-29）：MinerU 云端解析
+ *
+ * 用户要求加「云端 OCR 解析」时给了取舍依据：
+ *
+ * | | 本地 MinerU | DeepSeek 云 OCR | MinerU 云端解析 |
+ * |---|---|---|---|
+ * | 装环境 | 装 MinerU | 不用 | 不用 |
+ * | 钱 | 免费 | 1.5 元 / 1000 页 | **按官方价格** |
+ * | 插图 | 有 | 没有 | **有** |
+ * | 文件去哪 | 不出本机 | api.deepseek.com | mineru.net |
+ * | 限制 | 慢 | 大文件易超时 | 600 页 / 200MB |
+ *
+ * 同样是云，两者不能合成一个选项：给的插图不一样、收钱的也不一样。
  */
 
 import type { MinerUEngine } from './engine-choice.ts';
@@ -31,8 +45,10 @@ import type { MinerUEngine } from './engine-choice.ts';
 export interface EnginePickerProps {
   value: MinerUEngine;
   onChange: (next: MinerUEngine) => void;
-  /** 云端那条路是否可用（没接后端 / 没 Key 时禁用并说明原因） */
+  /** DeepSeek 云 OCR 那条路是否可用（没接后端 / 没 Key 时禁用并说明原因） */
   cloudDisabledReason?: string | null;
+  /** MinerU 云端解析那条路是否可用（没填 Token / 不是桌面版时禁用并说明原因） */
+  mineruCloudDisabledReason?: string | null;
   /** 本地那条路是否可用 */
   localDisabledReason?: string | null;
   disabled?: boolean;
@@ -42,13 +58,14 @@ export function EnginePicker({
   value,
   onChange,
   cloudDisabledReason,
+  mineruCloudDisabledReason,
   localDisabledReason,
   disabled = false,
 }: EnginePickerProps) {
   return (
     <div className="engine-pick" role="radiogroup" aria-label="用哪个引擎解析">
       <p className="engine-pick__lead">
-        两条路各有取舍，选一条。换另一条重解析会覆盖这本资料的正文。
+        三条路各有取舍，选一条。换另一条重解析会覆盖这本资料的正文。
       </p>
 
       <div className="engine-pick__options">
@@ -110,6 +127,45 @@ export function EnginePicker({
             </span>
             {cloudDisabledReason ? (
               <span className="engine-opt__why">{cloudDisabledReason}</span>
+            ) : null}
+          </span>
+        </label>
+
+        {/* ---------- MinerU 云端解析（2026-11-29） ---------- */}
+        {/*
+          与上面那条的区别只有两点，但都很关键：
+          1) 会切出插图（阅读器里的插图块能回来），DeepSeek 那条没有；
+          2) 文件上传到 mineru.net（官方服务），不是 DeepSeek。
+          所以「文件会离开本机」这条必须写在卡片上，不能只写在设置页。
+        */}
+        <label
+          className={`engine-opt${value === 'cloud' ? ' engine-opt--on' : ''}${
+            mineruCloudDisabledReason ? ' engine-opt--off' : ''
+          }`}
+        >
+          <input
+            type="radio"
+            name="parse-engine"
+            value="cloud"
+            checked={value === 'cloud'}
+            disabled={disabled || Boolean(mineruCloudDisabledReason)}
+            onChange={() => onChange('cloud')}
+          />
+          <span className="engine-opt__body">
+            <span className="engine-opt__name">
+              MinerU 云端解析
+              <span className="engine-opt__tag">按官方价格计费</span>
+            </span>
+            <span className="engine-opt__note">
+              官方 vlm 模型识别，不用装任何环境，<strong>会切出插图</strong>。
+              要去 mineru.net 领一个 Token 填在设置里。
+            </span>
+            <span className="engine-opt__warn">
+              文件会上传到 mineru.net（不点这个按钮就不会上传）。按官方价格计费，
+              只支持整本解析、一次最多 600 页 / 200MB。
+            </span>
+            {mineruCloudDisabledReason ? (
+              <span className="engine-opt__why">{mineruCloudDisabledReason}</span>
             ) : null}
           </span>
         </label>

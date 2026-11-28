@@ -7,6 +7,7 @@ import { KnowledgeService } from '@/core/knowledge/service.ts';
 import { FlashcardService } from '@/core/flashcards.ts';
 import { OralReviewService } from '@/core/oral-review-service.ts';
 import { TaskRunService } from '@/core/task-run-service.ts';
+import { CloudJobService } from '@/core/mineru/cloud-jobs.ts';
 import { ResourceService } from '@/core/resource-service.ts';
 import { FlashcardFolderService } from '@/core/flashcard-folder-service.ts';
 import { DeckService } from '@/core/questions/service.ts';
@@ -63,6 +64,8 @@ function Bootstrap() {
      * 这个服务早就建出来了，但 v2 阅读器一直没用（v1 的 sources 页在用）。
      */
     annotations: AppServices['annotations'];
+    /** MinerU 云端解析的任务状态机（2026-11-29） */
+    cloudJobs: CloudJobService;
   } | null>(null);
   const [failure, setFailure] = useState<{ message: string; hint: string } | null>(null);
 
@@ -98,6 +101,14 @@ function Bootstrap() {
     const oralReviews = new OralReviewService(storage);
     /* 任务运行记录（2026-11-17）：解析 / 整理 / 出题共用 generationRuns */
     const taskRuns = new TaskRunService(storage);
+    /*
+     * MinerU 云端解析的任务状态机（2026-11-29）。
+     *
+     * 与 taskRuns 不是一回事：taskRuns 记的是「界面上跑过什么」，
+     * 这份记的是「云端那个 batch 现在到哪一步、结果有没有落库」——
+     * 关掉应用重开还能靠它接着查（key 前缀 mineru_cloud_job_）。
+     */
+    const cloudJobs = new CloudJobService(storage);
     /* 外部资源（2026-11-22）：网课/文档链接，存 settings.sourceResources */
     const resources = new ResourceService(library);
     /* 闪卡文件夹（2026-11-23）：用户自组织的分类，存 settings.flashcardFolders */
@@ -165,6 +176,7 @@ function Bootstrap() {
           decks,
           backends,
           annotations,
+          cloudJobs,
         });
 
         setServices({
@@ -234,6 +246,7 @@ function Bootstrap() {
     <ServicesContext.Provider value={services}>
       <V2App
         reviewService={v2Data.review}
+        cloudJobs={v2Data.cloudJobs}
         cardPool={v2Data.cardPool}
         hasSources={v2Data.hasSources}
         connected={v2Data.connected}

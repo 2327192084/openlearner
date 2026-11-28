@@ -50,7 +50,7 @@ export interface ParseRunInput {
   /** 页码范围，null 表示整份 */
   pageRange: { from: number; to: number } | null;
   /** 用的哪个引擎：本地 MinerU / 云端 OCR */
-  engine: 'local' | 'deepseek';
+  engine: 'local' | 'deepseek' | 'cloud';
 }
 
 /** 任务页用的三种分类（用户要求的） */
@@ -134,7 +134,12 @@ export class TaskRunService {
       producedCount: 0,
       unlocatedCount: 0,
       error: null,
-      backendId: input.engine === 'deepseek' ? 'deepseek-ocr' : 'mineru-local',
+      backendId:
+        input.engine === 'deepseek'
+          ? 'deepseek-ocr'
+          : input.engine === 'cloud'
+            ? 'mineru-cloud'
+            : 'mineru-local',
       startedAt: new Date().toISOString(),
       finishedAt: null,
     };

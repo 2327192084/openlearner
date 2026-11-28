@@ -135,6 +135,7 @@ import type { PageId } from './pages.ts';
 import { SettingsPage } from './SettingsPage.tsx';
 import { OrganizePage } from './OrganizePage.tsx';
 import { ParsePage } from './ParsePage.tsx';
+import type { CloudJobService } from '@/core/mineru/cloud-jobs.ts';
 import { ReaderPage } from './ReaderPage.tsx';
 import type { ReaderTarget } from './ReaderPage.tsx';
 import { useServices } from '@/app/services-context.ts';
@@ -191,6 +192,15 @@ import './board-page.css';
 
 export interface AppProps {
   reviewService: ReviewService;
+  /**
+   * MinerU 云端解析的任务状态机（2026-11-29）。
+   *
+   * 在 main.tsx 里用同一个 storage 建好传进来 —— 它要持久化到
+   * IndexedDB（key `mineru_cloud_job_<sourceId>`），界面重开才能续跑。
+   * 页面自己 new 一个会拿到另一个实例，虽然数据同源，但少了
+   * 「什么时候该刷新」的统一口径，所以服务只建一次。
+   */
+  cloudJobs: CloudJobService;
   /** 从资料库加载卡片（题目 + 知识点统一成 Card） */
   loadCards: CardLoader;
   /** 资料服务（导入与列表） */
@@ -232,6 +242,7 @@ export interface AppProps {
 
 export function App({
   reviewService,
+  cloudJobs,
   loadCards,
   sourceService,
   knowledge,
@@ -718,6 +729,33 @@ export function App({
     }
   }, [library, todoService]);
 
+  /**
+   * MinerU 云端解析：桌面桥在不在 + 有没有填 Token（2026-11-29）。
+   *
+   * 两件事分开问，因为原因要分开说：
+   *  - 桥不在 = 环境不支持（浏览器直开），用户改不了，只能说明白；
+   *  - 桥在但没 Token = 用户自己能解决（去设置里填一次），必须给准确指引。
+   *
+   * 铁律⑦：环境不支持时界面上不能摆一个点了没反应的按钮 ——
+   * 这里算出的 available/reason 一路传到选择器上禁用并写原因。
+   */
+  const mineruCloudBridge =
+    typeof window === 'undefined' ? undefined : window.openleaner?.mineruCloud;
+  const [mineruTokenReady, setMineruTokenReady] = useState(false);
+
+  const refreshMineruToken = useCallback(async () => {
+    try {
+      const token = await backends.readCredential('mineru-cloud');
+      setMineruTokenReady(Boolean(token && token.trim()));
+    } catch {
+      /*
+       * 读凭据失败（库打不开等）时按「没有 Token」处理：
+       * 让入口显示成「去填 Token」，比显示成可用然后在提交时报错好。
+       */
+      setMineruTokenReady(false);
+    }
+  }, [backends]);
+
   const refreshShellState = useCallback(async () => {
     try {
       const [list, meta] = await Promise.all([backends.list(), library.getMeta()]);
@@ -736,7 +774,20 @@ export function App({
   useEffect(() => {
     void refreshShellState();
     void refreshHomeWidgets();
-  }, [refreshShellState, refreshHomeWidgets]);
+    void refreshMineruToken();
+  }, [refreshShellState, refreshHomeWidgets, refreshMineruToken]);
+
+  /**
+   * 每次进「文档解析」页都重读一次 Token 状态（2026-11-29）。
+   *
+   * 用户最常见的路径是：在解析页看到「去设置里填 Token」→ 去设置页填好 →
+   * 点侧栏回到解析页。如果只在挂载时读一次，回来仍是「没 Token」，
+   * 会让人以为没存上。
+   */
+  useEffect(() => {
+    if (page !== 'parse') return;
+    void refreshMineruToken();
+  }, [page, refreshMineruToken]);
 
   /**
    * 云端 OCR 的 runner 构造器（2026-11-16 抽出来做**稳定引用**）。
@@ -823,6 +874,40 @@ export function App({
       makeRunner: makeCloudOcrRunner,
     }),
     [conn.connected, makeCloudOcrRunner],
+  );
+
+  /**
+   * 传给 ParsePage 的 MinerU 云端解析配置（2026-11-29）。
+   *
+   * 用 useMemo 锁住对象引用 —— 理由同 cloudOcrProp：
+   * ParsePage / ConvertPanel 的 effect 依赖这个对象，
+   * 每次渲染都换新会让「恢复轮询」的 effect 反复重跑（会重复取同一批结果）。
+   *
+   * readToken 是稳定函数（依赖只有 backends），不会每次渲染变。
+   */
+  const readMineruToken = useCallback(async () => {
+    try {
+      return await backends.readCredential('mineru-cloud');
+    } catch {
+      return null;
+    }
+  }, [backends]);
+
+  const mineruCloudProp = useMemo(
+    () => ({
+      available: Boolean(mineruCloudBridge?.available) && mineruTokenReady,
+      ...(Boolean(mineruCloudBridge?.available) && mineruTokenReady
+        ? {}
+        : {
+            reason: !mineruCloudBridge?.available
+              ? (mineruCloudBridge?.unavailableReason ??
+                '云端解析要在桌面版里用 —— 浏览器直开没有上传通道。')
+              : '还没填 MinerU Token。到「设置 → 解析」里填一次（到 mineru.net 免费注册就能领）。',
+          }),
+      jobs: cloudJobs,
+      readToken: readMineruToken,
+    }),
+    [mineruCloudBridge?.available, mineruCloudBridge?.unavailableReason, mineruTokenReady, cloudJobs, readMineruToken],
   );
 
   /**
@@ -4807,6 +4892,16 @@ interface PlanDraft {
            * 永远点不了的选项（项目一贯：不做假开关）。
            */
           cloudOcr={cloudOcrProp}
+          /*
+           * MinerU 云端解析（2026-11-29，用户要求加云端 OCR 解析）。
+           *
+           * 与上面那条 cloudOcr 是两条不同的路：那条走 api.deepseek.com
+           * 且不出插图；这条走 mineru.net、会切出插图。
+           *
+           * 不传就是没有云端解析（浏览器直开）—— 页面上那条选项会禁用并写原因，
+           * 不做假开关。
+           */
+          cloud={mineruCloudProp}
         />
       ) : page === 'organize' ? (
         <OrganizePage

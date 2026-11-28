@@ -9,6 +9,10 @@ import {
 import { getMinerURunner, type MinerUProgress, type MinerURunner } from '@/core/mineru/runner.ts';
 import type { MinerUResult } from '@/core/mineru/markdown.ts';
 import { countFigures, importFigures } from '@/core/mineru/images.ts';
+import { describeJob, type CloudJobService } from '@/core/mineru/cloud-jobs.ts';
+import { MineruCloudError } from '@/core/mineru/cloud-client.ts';
+import { resumeCloudConversion, startCloudConversion } from '@/core/mineru/cloud-run.ts';
+import { cloudFigureNote, cloudProgressToPanel } from './cloud-panel.ts';
 import { PageRangePicker, pagesArgToCoveredPages, toPagesArg, validatePageRange } from './PageRangePicker.tsx';
 import type { ParseMode } from './PageRangePicker.tsx';
 import { usePageTask } from './page-task-context.ts';
@@ -196,7 +200,23 @@ export interface ConvertPanelProps {
    * 用户看到的界面在说谎：明明点下去走的是云 OCR，字却写着 MinerU。
    * 不传 = 本地（保持原有行为，整理页那边不传也不影响）。
    */
-  engine?: 'local' | 'deepseek';
+  engine?: 'local' | 'deepseek' | 'cloud';
+  /**
+   * MinerU 云端解析那条路（2026-11-29 新增）。
+   *
+   * 不传 = 这个环境没有云端解析（网页版），选择器上那条会禁用并说明原因。
+   * 传了但 `available === false` → 同样禁用并显示 `reason`，不摆假按钮。
+   *
+   * 这里收的是**服务与取 Token 的方法**，不是 Token 本身 —— 凭据存在
+   * secrets 分区，每次开始时现读，避免 Token 停留在组件的 props 里到处传。
+   */
+  cloud?: {
+    available: boolean;
+    reason?: string | null;
+    jobs: CloudJobService;
+    /** 现读 Token（没填返回 null） */
+    readToken: () => Promise<string | null>;
+  };
   /**
    * 记录一次解析运行（2026-11-17 用户要求）。
    *
@@ -220,7 +240,7 @@ export interface ConvertPanelProps {
       sourceId: string;
       sourceTitle: string;
       pageRange: { from: number; to: number } | null;
-      engine: 'local' | 'deepseek';
+      engine: 'local' | 'deepseek' | 'cloud';
     }) => Promise<string>;
     finish: (
       id: string,
@@ -237,10 +257,15 @@ export function ConvertPanel({
   runner,
   alwaysShow = false,
   engine = 'local',
+  cloud,
   runRecorder,
 }: ConvertPanelProps) {
-  /** 走的是云 OCR 那条路吗（决定按钮文案与说明，见 Props 上的注释） */
-  const isCloud = engine === 'deepseek';
+  /** 走的是 DeepSeek 云 OCR 那条路吗（决定按钮文案与说明，见 Props 上的注释） */
+  const isCloudOcr = engine === 'deepseek';
+  /** 走的是 MinerU 云端解析那条路吗（2026-11-29） */
+  const isMineruCloud = engine === 'cloud';
+  /** 两条云端路的共同点：整份上传、不分片、文件离开本机 */
+  const isCloud = isCloudOcr || isMineruCloud;
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   /**
    * 解析方式与页范围（2026-11-11）。
@@ -311,6 +336,135 @@ export function ConvertPanel({
     };
   }, []);
 
+  /* ---------------- MinerU 云端解析（2026-11-29） ---------------- */
+
+  /**
+   * 云端那条路现在能不能点。
+   *
+   * `cloud.available` 由 App 算好（桌面版 + 填了 Token）；这里只做「不信就禁用」
+   * 这一层，不自己再判断一遍桥在不在 —— 判断分散在两处必然漂移。
+   */
+  const cloudJobs = cloud?.jobs;
+  const cloudAvailable = Boolean(cloud?.available);
+  const cloudReason = cloud?.reason ?? '这个环境没有云端解析（需要在桌面版里用）。';
+
+  /**
+   * 入口只对「没有文字层的 PDF」开放（方案第 3 节铁律⑦的同类要求：
+   * 不给用不了的情况摆一个能点的按钮）。
+   *
+   * 为什么不在 ParsePage 那边拦：面板是唯一知道这份资料真实 `textStatus`
+   * 与 `kind` 的地方，而且用户可能在面板开着的时候从列表里切换资料。
+   */
+  const cloudEligible =
+    !isMineruCloud || (source.kind === 'pdf' && source.textStatus === 'no-text-layer');
+  const cloudBlockedReason = cloudEligible
+    ? null
+    : source.kind !== 'pdf'
+      ? '云端解析只开放给 PDF。这份资料不是 PDF，用本地 MinerU 处理。'
+      : '这份 PDF 已经有文字层了，不需要走云端解析（云端那份是给扫描件准备的）。';
+
+  /**
+   * 防止同一份资料被同时跑两遍（双开窗口 / 连点两次 / 恢复轮询与手动开始撞车）。
+   *
+   * cloud-jobs 里也有「同一 source 只允许一个进行中任务」的拦截，但那是
+   * **落库层面**的判断；在它之前先把重复调用挡掉，用户看到的错误更准确
+   * （不会被误报成「已有任务」）。
+   */
+  const cloudBusyRef = useRef(false);
+
+  /** 云端跑完后的统一收尾：正文已写回，取图账目如实说 */
+  const applyCloudOutcome = useCallback(
+    (out: Awaited<ReturnType<typeof startCloudConversion>>) => {
+      if (!aliveRef.current) return;
+      setPhase({ kind: 'done', report: out.report });
+      setFigureNote(cloudFigureNote(out));
+      onConverted();
+    },
+    [onConverted],
+  );
+
+  /** 云端失败的统一处理：MineruCloudError 带 kind，其余当普通错误 */
+  const failCloud = useCallback((err: unknown) => {
+    if (!aliveRef.current) return;
+    const isKnown = err instanceof MineruCloudError;
+    setPhase({
+      kind: 'failed',
+      message: err instanceof Error ? err.message : '云端解析失败',
+      hint: isKnown
+        ? hintForCloud(err.kind)
+        : '再试一次；如果一直失败，看看「设置 → 解析」里的云端解析配置，或者改用本机 MinerU。',
+      trouble: 'mineru-cloud',
+    });
+  }, []);
+
+  /**
+   * 切到云端引擎 / 换资料 / 重新进页面时，把没做完的任务接上（铁律①）。
+   *
+   * 场景：用户点了云端解析，然后关掉窗口去吃饭。回来后云端那边其实已经
+   * 跑完了 —— 我们手里只剩一条 IndexedDB 记录（含 batchId）。这时不该让
+   * 用户重新上传一遍（既费钱又重复扣页），而是继续轮询/直接下载落库。
+   *
+   * 只在「确实有一个未收尾的任务」时才动界面，否则什么都不做 ——
+   * 不能让一进页面就出现一个假的「进行中」。
+   */
+  useEffect(() => {
+    if (!isMineruCloud || !cloudAvailable || !cloudEligible) return;
+    if (!cloudJobs) return;
+    const jobs = cloudJobs;
+    const readToken = cloud?.readToken;
+    if (!readToken) return;
+
+    let cancelled = false;
+    void (async () => {
+      const job = await jobs.findResumableJob(source.id);
+      const finishedButNotIngested = job ? null : (await jobs.get(source.id));
+      /*
+       * 两种情况都要接：还在跑的（findResumableJob）与「已 done 但没落库」
+       * 的（get）。后者的正文还没写进去 —— 那是用户最亏的一种：
+       * 云端已经识别完（钱花了），本地却什么都没有。
+       */
+      const target = job ?? (finishedButNotIngested?.state === 'done' ? finishedButNotIngested : null);
+      if (cancelled || !target) return;
+      if (cloudBusyRef.current) return;
+      cloudBusyRef.current = true;
+      setPhase({
+        kind: 'running',
+        progress: { phase: describeJob(target), ratio: null, detail: null },
+      });
+      try {
+        const token = await readToken();
+        const out = await resumeCloudConversion({
+          source,
+          sourceService,
+          token: token ?? '',
+          jobs,
+          onProgress: (p) => {
+            if (aliveRef.current) setPhase({ kind: 'running', progress: cloudProgressToPanel(p) });
+          },
+        });
+        if (out) applyCloudOutcome(out);
+      } catch (err) {
+        failCloud(err);
+      } finally {
+        cloudBusyRef.current = false;
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isMineruCloud,
+    cloudAvailable,
+    cloudEligible,
+    cloudJobs,
+    source.id,
+    sourceService,
+    applyCloudOutcome,
+    failCloud,
+    cloud?.readToken,
+  ]);
+
   /**
    * 页数到齐后补上结束页的默认值（2026-11-11）。
    *
@@ -368,6 +522,56 @@ export function ConvertPanel({
       return;
     }
 
+    /*
+     * MinerU 云端解析的前置条件（2026-11-29）。
+     *
+     * 放在这里而不是等 cloud-run 抛：这些是**界面就能判断**的事
+     * （没配 Token / 入口不对 / 环境没有桥），用户该看到的是一句
+     * 「为什么不能点」，而不是一次请求都没发却弹一个技术性的错误。
+     */
+    if (isMineruCloud) {
+      if (!cloudAvailable) {
+        setPhase({
+          kind: 'failed',
+          message: cloudReason,
+          hint: '换成本地 MinerU 解析这份资料；或者到「设置 → 解析」里填一次 MinerU Token 再来。',
+          trouble: 'mineru-cloud',
+        });
+        return;
+      }
+      if (cloudBlockedReason) {
+        setPhase({
+          kind: 'failed',
+          message: cloudBlockedReason,
+          hint: '云端解析是给扫描件（没有文字层的 PDF）准备的，这份资料用本地 MinerU 就好。',
+          trouble: 'mineru-cloud',
+        });
+        return;
+      }
+      if (!cloudJobs || !cloud?.readToken) {
+        setPhase({
+          kind: 'failed',
+          message: '这个环境没有云端解析 —— 它需要桌面版。',
+          hint: '换成本地 MinerU 解析这份资料；或者用桌面版打开这个库。',
+          trouble: 'mineru-cloud',
+        });
+        return;
+      }
+      if (cloudBusyRef.current) {
+        /*
+         * 连点两次，或恢复轮询正在跑时又点了开始。
+         * 这不是用户操作错，只是别把同一份资料提交两遍（那边会扣两遍钱）。
+         */
+        setPhase({
+          kind: 'failed',
+          message: '这份资料的云端解析已经在跑了。',
+          hint: '等它结束（可以切走，回来自动接着等）；确实要重来就等它失败后再点。',
+          trouble: 'mineru-cloud',
+        });
+        return;
+      }
+    }
+
     setPhase({ kind: 'running', progress: null });
 
     /*
@@ -413,6 +617,43 @@ export function ConvertPanel({
     };
 
     try {
+      /*
+       * MinerU 云端解析（2026-11-29）。
+       *
+       * 与本地/DeepSeek 两条路的区别：它不是「跑一个 runner 拿到 MinerUResult」，
+       * 而是一整条编排（提交 → 轮询 → 下载 → 转换 → 写回 → 取图 → 记账），
+       * 全部在 cloud-run.ts 里。这里只负责把进度搬到界面上、把运行记录关掉。
+       *
+       * 注意它**不经过 resolveSourcePath / materializeFromLibrary**：
+       * 原文件字节直接从 IndexedDB 取（`getOriginalFile`），不需要磁盘路径。
+       */
+      if (isMineruCloud && cloudJobs && cloud) {
+        cloudBusyRef.current = true;
+        try {
+          const token = (await cloud.readToken()) ?? '';
+          const out = await startCloudConversion({
+            source,
+            sourceService,
+            token,
+            jobs: cloudJobs,
+            onProgress: (p) => {
+              if (aliveRef.current) {
+                setPhase({ kind: 'running', progress: cloudProgressToPanel(p) });
+              }
+            },
+          });
+          /*
+           * 正文已落库，任务记录按「成功」收尾。
+           * 与下面本地那条路同一个口径：先关记录，再受 aliveRef 保护地刷界面。
+           */
+          void finishRun('completed', out.report.pagesWithText, null);
+          applyCloudOutcome(out);
+          return;
+        } finally {
+          cloudBusyRef.current = false;
+        }
+      }
+
       /*
        * 拿原文件的**绝对路径** —— 但只有 MinerU 需要它（2026-11-16 修）。
        *
@@ -577,7 +818,13 @@ export function ConvertPanel({
       );
     } catch (err) {
       const message = err instanceof Error ? err.message : '转换失败';
-      const trouble = (err as Error & { trouble?: string }).trouble;
+      /*
+       * MinerU 云端的错误自带 kind（协议层归一的那套），比 trouble 更细 ——
+       * 用它挑「下一步做什么」，别把云端错误当成 MinerU 本机的错。
+       */
+      const trouble =
+        err instanceof MineruCloudError ? 'mineru-cloud' : (err as Error & { trouble?: string }).trouble;
+      const cloudKind = err instanceof MineruCloudError ? err.kind : null;
 
       /*
        * 失败也要关掉任务记录（2026-11-17）。
@@ -594,11 +841,28 @@ export function ConvertPanel({
       setPhase({
         kind: 'failed',
         message,
-        hint: hintForTrouble(trouble),
+        hint: cloudKind ? hintForCloud(cloudKind) : hintForTrouble(trouble),
         ...(trouble ? { trouble } : {}),
       });
     }
-  }, [source, sourceService, effectiveRunner, onConverted, parseMode, rangeStart, rangeEnd, engine, runRecorder]);
+  }, [
+    source,
+    sourceService,
+    effectiveRunner,
+    onConverted,
+    parseMode,
+    rangeStart,
+    rangeEnd,
+    engine,
+    runRecorder,
+    isMineruCloud,
+    cloudJobs,
+    cloud,
+    cloudAvailable,
+    cloudReason,
+    cloudBlockedReason,
+    applyCloudOutcome,
+  ]);
 
   /*
    * 什么时候不再渲染这个面板（2026-11-11 改）。
@@ -618,7 +882,20 @@ export function ConvertPanel({
    */
   if (!alwaysShow && !needsConversion(source.textStatus, source.kind)) return null;
 
-  const unavailable = !effectiveRunner.available;
+  /*
+   * 这台环境跑不了当前选的引擎吗（2026-11-29 改为按引擎判断）。
+   *
+   * 原来只看本机 MinerU 的 `available`：选了 MinerU 云端后，如果本机
+   * MinerU 没装，面板会显示「这台机器现在用不了 MinerU」—— 而云端那条路
+   * 跟本机 MinerU 装没装**毫无关系**，这话会把人带偏。
+   */
+  const unavailable = isMineruCloud ? !cloudAvailable : !effectiveRunner.available;
+  const unavailableReason = isMineruCloud ? cloudReason : effectiveRunner.unavailableReason;
+  const unavailableTitle = isMineruCloud
+    ? '云端解析现在用不了'
+    : engine === 'deepseek'
+      ? 'DeepSeek 云 OCR 现在用不了'
+      : '这台机器现在用不了 MinerU';
   /**
    * 资料已经有正文了（2026-11-11）。
    *
@@ -671,8 +948,17 @@ export function ConvertPanel({
 
       {unavailable ? (
         <div className="convert-panel__unavailable">
-          <p className="convert-panel__unavail-title">这台机器现在用不了 MinerU</p>
-          <p className="convert-panel__hint">{effectiveRunner.unavailableReason}</p>
+          <p className="convert-panel__unavail-title">{unavailableTitle}</p>
+          <p className="convert-panel__hint">{unavailableReason}</p>
+        </div>
+      ) : isMineruCloud && cloudBlockedReason ? (
+        /*
+         * 入口只对「没有文字层的 PDF」开放（方案第 3 节）。
+         * 不合适的资料就把按钮换成一句说明 —— 点了才报错是假开关。
+         */
+        <div className="convert-panel__unavailable">
+          <p className="convert-panel__unavail-title">这份资料不需要云端解析</p>
+          <p className="convert-panel__hint">{cloudBlockedReason}</p>
         </div>
       ) : phase.kind === 'idle' ||
         phase.kind === 'running' ||
@@ -694,7 +980,12 @@ export function ConvertPanel({
                     云 OCR 那条路根本不启动 MinerU，界面上却这么说，
                     用户会以为选错了，或者以为程序走错了路。
                   */}
-                  {phase.progress?.phase ?? (isCloud ? '正在上传到 DeepSeek…' : '正在启动 MinerU…')}
+                  {phase.progress?.phase ??
+                    (isMineruCloud
+                      ? '正在提交到 mineru.net…'
+                      : isCloudOcr
+                        ? '正在上传到 DeepSeek…'
+                        : '正在启动 MinerU…')}
                 </span>
                 <span className="convert-panel__ratio">
                   {phase.progress?.detail ??
@@ -717,9 +1008,11 @@ export function ConvertPanel({
                 </div>
               ) : null}
               <p className="convert-panel__note">
-                {isCloud
-                  ? '正在整份上传并由服务端识别。按页计费；上传阶段没有百分比可看，注意别关窗口。'
-                  : '整本大书要几十分钟。进度是 MinerU 当前阶段的进度（比如「文字识别 112/252」），不是整本的百分比 —— 阶段会往下走，说明它在干活。'}
+                {isMineruCloud
+                  ? '整份上传到 mineru.net，由官方 vlm 模型识别。每 5 秒查一次进度；页数由云端给出，没给就只显示阶段。可以切走做别的，回来会接着等。'
+                  : isCloudOcr
+                    ? '正在整份上传并由服务端识别。按页计费；上传阶段没有百分比可看，注意别关窗口。'
+                    : '整本大书要几十分钟。进度是 MinerU 当前阶段的进度（比如「文字识别 112/252」），不是整本的百分比 —— 阶段会往下走，说明它在干活。'}
               </p>
             </div>
           ) : (
@@ -765,9 +1058,11 @@ export function ConvertPanel({
                 {effectiveParseMode === 'full'
                   ? hasText
                     ? '重新解析整本'
-                    : isCloud
-                      ? '用 DeepSeek 云 OCR 识别'
-                      : '用本机 MinerU 转成正文'
+                    : isMineruCloud
+                      ? '用 MinerU 云端解析'
+                      : isCloudOcr
+                        ? '用 DeepSeek 云 OCR 识别'
+                        : '用本机 MinerU 转成正文'
                   : '解析这几页'}
               </button>
               <p className="convert-panel__note">
@@ -782,9 +1077,16 @@ export function ConvertPanel({
                          * 只能整份上传，且服务端网关对请求体有上限。
                          */
                         '整份上传到 DeepSeek 识别，不用在本机装任何东西。按页收费（1.5 元 / 1000 页），不会切出插图。注意：目前只能整份上传，服务端网关对请求体有体积上限，太大的扫描件可能被拒 —— 那种情况改用本机 MinerU。'
-                      : '首次运行可能要下载识别模型，会有一段时间没有反应 —— 那是正常的，不是卡死了。整本大书可能要几十分钟。'
+                      : isMineruCloud
+                        ? /*
+                           * MinerU 云端解析的说明（2026-11-29）。
+                           * 三件事必须写在按钮旁边，而不是只写在设置页：
+                           * 文件会离开本机、按官方价格计费、会切出插图。
+                           */
+                          '整份上传到 mineru.net 由官方 vlm 模型识别，不用在本机装任何东西，会切出插图（比 DeepSeek 云 OCR 多这一项）。按官方价格计费；文件会上传到 mineru.net，不点这个按钮就不会上传。'
+                        : '首次运行可能要下载识别模型，会有一段没有反应 —— 那是正常的，不是卡死了。整本大书可能要几十分钟。'
                   : isCloud
-                    ? '云 OCR 目前只能整份上传，做不到只解析指定页范围 —— 需要按页解析请切回本机 MinerU。'
+                    ? '云端解析目前只能整份上传，做不到只解析指定页范围 —— 需要按页解析请切回本机 MinerU。'
                     : '只解析指定的页范围，通常几十秒就好。适合先看某一章，或分批把整本凑齐。'}
               </p>
 
@@ -844,8 +1146,15 @@ export function ConvertPanel({
             </p>
           ) : null}
           <p className="convert-panel__meta">
-            档位 {phase.report.tier}
-            {phase.report.producer !== 'unknown' ? ` · MinerU ${phase.report.producer}` : ''}
+            {/*
+              云端的结果不该写「档位 cloud」—— 那是本地 MinerU 的措辞，
+              用户看不懂「档位」在这里指什么。写清是云端解析出来的。
+            */}
+            {phase.report.tier === 'cloud'
+              ? `来源 云端解析（mineru.net · ${phase.report.producer}）`
+              : `档位 ${phase.report.tier}${
+                  phase.report.producer !== 'unknown' ? ` · MinerU ${phase.report.producer}` : ''
+                }`}
           </p>
           {/*
             取图进度 / 结果（2026-11-08）。
@@ -897,6 +1206,55 @@ export function ConvertPanel({
   );
 }
 
+/**
+ * MinerU 云端解析的失败 → 「下一步做什么」（2026-11-29）。
+ *
+ * 与 hintForTrouble 分开：那套 trouble 是本地 MinerU 的分类（没装 / 环境坏 /
+ * 服务没起），对着云端说这些只会让人去找不存在的东西。
+ * 这里的 kind 来自 cloud-client.ts 的错误归一，一类一句话。
+ */
+function hintForCloud(kind: string): string {
+  switch (kind) {
+    case 'no-token':
+      return '到「设置 → 解析」里填一次 MinerU 官方 Token（免费注册就有）。填完回来再点一次。';
+    case 'bridge-missing':
+      return '云端解析要在桌面版里用 —— 浏览器直开没有上传通道。';
+    case 'too-large':
+      return '云端只收 200MB 以内的 PDF。这份太大了，先在本机压一下，或者用本机 MinerU 解析。';
+    case 'too-many-pages':
+      return '云端一次最多 600 页。份数多的话拆成两份 PDF 分别导入。';
+    case 'no-page-count':
+      return '还没读到这份 PDF 的页数，云端解析要求页数与本地一一对应，所以现在不能提交。等资料加载完再来一次。';
+    case 'no-file':
+      return '库里没有存这份资料的原件（可能是导入时超过了当时的上限）。重新导入一次那份 PDF 即可。';
+    case 'already-running':
+      return '等手上这次结束再提交。可以切走做别的，回来自动接着等。';
+    case 'timeout':
+      return '云端半小时内没跑完，已经放弃等待。可以稍后重试 —— 任务在 MinerU 那边可能仍在跑，重试不会重复扣页（同一份任务会接着查）。';
+    case 'page-count-mismatch':
+      return '云端返回的页数与这份 PDF 对不上，为了不把正文串页，整批结果都没有写进来。换成本机 MinerU 解析这份文件。';
+    case 'network':
+      return '连不上 mineru.net。检查网络与代理后重试（任务在云端可能已经建好，重试会接着查）。';
+    case 'api-error':
+      return 'MinerU 那边报了错（原因在上面的原话里）。常见是文件损坏或格式不支持；换成本机 MinerU 试试。';
+    case 'http':
+      return '云端请求被拒绝。检查 Token 是否还有效（设置 → 解析），或者到 mineru.net 看看账户状态。';
+    case 'invalid-batch':
+    case 'bad-response':
+    case 'invalid-response':
+      return '云端返回的内容读不懂 —— 可能是接口变了。把上面的原话记下来反馈。';
+    case 'zip':
+      return '云端结果包里没有可用的正文文件，这次什么都没写。重试一次；再不行报告给我们。';
+    case 'forbidden-host':
+    case 'forbidden-path':
+      return '这次请求被安全策略拦下了（域名或路径不在白名单里）。这是程序的问题，请反馈。';
+    case 'empty-file':
+      return '这份文件是空的（0 字节），没有可解析的内容。重新导入一次试试。';
+    default:
+      return '再试一次；如果一直失败，改用本机 MinerU 解析这份资料。';
+  }
+}
+
 /** 把 trouble 分类翻成「下一步做什么」。不写「出错了，请重试」这种废话。 */
 function hintForTrouble(trouble?: string): string {
   switch (trouble) {
@@ -931,6 +1289,12 @@ function hintForTrouble(trouble?: string): string {
       return '转换被取消了。已经转好的部分没有写回，可以重新开始。';
     case 'missing-file':
       return '原文件找不到了。可能被移动或删除，需要重新导入那份 PDF。';
+    case 'mineru-cloud':
+      /*
+       * MinerU 云端解析（2026-11-29）。具体原因在 message 里，
+       * 这里只在 kind 缺失时兜一句 —— 正常情况下走 hintForCloud。
+       */
+      return '换成本地 MinerU 解析这份资料，或者到「设置 → 解析」里检查云端解析配置。';
     case 'cloud-ocr':
       /*
        * 云 OCR 的失败（2026-11-16 新增）。

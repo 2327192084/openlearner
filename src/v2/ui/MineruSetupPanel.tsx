@@ -32,6 +32,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { useServices } from '@/app/services-context.ts';
 import './mineru-setup.css';
 
 /** preload 暴露的 mineru 桥（可能不存在：浏览器 / 测试环境） */
@@ -77,6 +78,133 @@ function Cmd({ text }: { text: string }) {
       <button type="button" className="mineru-cmd__copy" onClick={() => void copy()}>
         {copied ? '已复制' : '复制'}
       </button>
+    </div>
+  );
+}
+
+/**
+ * MinerU 云端解析的 Token（2026-11-29，用户要求加云端解析）。
+ *
+ * ## 为什么存在 secrets 而不是 settings
+ *
+ * Token 是能直接花钱的凭据（官方按页计费）。`secrets` 分区的两条纪律：
+ * 不进任何日志、**永不进备份**（`BACKUP_STORES` 不含它）——
+ * 备份额会发给别人/传到网盘，Token 混进去等于泄露。
+ *
+ * ## 为什么用合成 id `mineru-cloud`
+ *
+ * `BackendService` 的凭据是按 backendId 存的，而云端解析不是一个「模型后端」
+ * （它不出题、不聊天，不该出现在模型列表里）。用固定合成 id 复用同一套
+ * 读写与保密逻辑，比另造一套凭据存储稳 —— 也不会让用户误以为多了一个模型。
+ *
+ * `refreshStatus` 找不到这个 id 的后端配置会直接 return，不会报错，安全。
+ */
+function MineruCloudToken() {
+  const { backends } = useServices();
+  const [saved, setSaved] = useState<string | null>(null);
+  const [input, setInput] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
+
+  const reload = useCallback(async () => {
+    try {
+      setSaved(await backends.readCredential('mineru-cloud'));
+      setLoadError(false);
+    } catch {
+      setSaved(null);
+      setLoadError(true);
+    }
+  }, [backends]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const save = useCallback(async () => {
+    const v = input.trim();
+    if (!v) {
+      setNote('先粘贴 Token 再保存。');
+      return;
+    }
+    setBusy(true);
+    setNote(null);
+    try {
+      await backends.setCredential('mineru-cloud', v);
+      setInput('');
+      await reload();
+      setNote('已保存。回到「文档解析」页就能选云端解析了。');
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : '保存失败');
+    } finally {
+      setBusy(false);
+    }
+  }, [backends, input, reload]);
+
+  const clear = useCallback(async () => {
+    setBusy(true);
+    setNote(null);
+    try {
+      await backends.setCredential('mineru-cloud', '');
+      await reload();
+      setNote('已删除 Token。云端解析那条路会显示成禁用。');
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : '删除失败');
+    } finally {
+      setBusy(false);
+    }
+  }, [backends, reload]);
+
+  return (
+    <div className="set-section">
+      <h2 className="set-section__title">云端解析（MinerU 官方服务）</h2>
+      <p className="set-section__lead">
+        不想在电脑上装 MinerU 的话，可以把扫描件交给 MinerU 的官方服务识别。
+        <strong>默认不会上传任何东西</strong> —— 只有你在解析页主动点
+        「用 MinerU 云端解析」并确认，那一份文件才会传到{' '}
+        <a href="https://mineru.net" target="_blank" rel="noreferrer">
+          mineru.net
+        </a>
+        ，按官方价格计费。
+      </p>
+
+      <div className="mineru-path">
+        <span className="set-label">MinerU Token</span>
+        <div className="mineru-path__row">
+          <code className="mineru-path__value">
+            {loadError ? '（读不到已保存的凭据）' : saved ? '已保存（不显示明文）' : '（还没填）'}
+          </code>
+          {saved && !loadError ? (
+            <button type="button" className="mineru-btn" onClick={() => void clear()} disabled={busy}>
+              删除
+            </button>
+          ) : null}
+        </div>
+        <div className="mineru-path__row">
+          <input
+            type="password"
+            className="set-input mineru-token__input"
+            placeholder="粘贴 Token"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+          <button type="button" className="mineru-btn" onClick={() => void save()} disabled={busy || !input.trim()}>
+            {busy ? '保存中…' : '保存'}
+          </button>
+        </div>
+        <p className="set-hint">
+          到 <a href="https://mineru.net/apiManage/token" target="_blank" rel="noreferrer">mineru.net 的 Token 管理页</a>
+          免费注册后领取。Token 只存在本机的凭据分区，<strong>不会写进备份</strong>，
+          也不会出现在任何日志或错误信息里。
+        </p>
+        <p className="set-hint">
+          限制（官方服务侧的）：只收 PDF，单份最大 200MB / 600 页。
+          超过就别用云端了 —— 本机 MinerU 能分片解析。
+        </p>
+        {note ? <p className="mineru-note">{note}</p> : null}
+      </div>
     </div>
   );
 }
@@ -138,8 +266,11 @@ export function MineruSetupPanel() {
 
   return (
     <>
+      {/* 云端那条路排在最前：不想装环境的人第一步就该看到它 */}
+      <MineruCloudToken />
+
       <div className="set-section">
-        <h2 className="set-section__title">文档解析（MinerU）</h2>
+        <h2 className="set-section__title">本机解析（MinerU）</h2>
         <p className="set-section__lead">
           扫描件、拍照、截图这类文件里的字是「图片」而不是「文本」，
           软件自己读不到。MinerU 能把图里的字转成正文，之后就能整理知识点、出题、搜索。

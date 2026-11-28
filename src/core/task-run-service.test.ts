@@ -106,6 +106,22 @@ describe('TaskRunService：解析运行记录', () => {
     expect(rows[0]!.backendId).toBe('mineru-local');
   });
 
+  it('★★ MinerU 云端解析记成 mineru-cloud（与 DeepSeek 云 OCR 区分开）', async () => {
+    /*
+     * 三条解析链路各记各的 backendId：本机 mineru-local、
+     * DeepSeek 云 OCR deepseek-ocr、MinerU 云端解析 mineru-cloud。
+     * 混成一个的话，任务面板里分不清这次花的钱是谁的。
+     */
+    const storage = new MemoryStorage();
+    const svc = new TaskRunService(storage);
+    const cloudId = await svc.startParseRun({ ...input, engine: 'cloud' });
+    const deepseekId = await svc.startParseRun({ ...input, engine: 'deepseek' });
+    const rows = await svc.listRuns();
+    const byId = new Map(rows.map((r) => [r.id, r.backendId]));
+    expect(byId.get(cloudId)).toBe('mineru-cloud');
+    expect(byId.get(deepseekId)).toBe('deepseek-ocr');
+  });
+
   it('★ 列表按时间倒序（刚发生的在最上面）', async () => {
     const storage = new MemoryStorage();
     const svc = new TaskRunService(storage);

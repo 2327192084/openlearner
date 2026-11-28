@@ -36,6 +36,7 @@ import { ConvertPanel } from './ConvertPanel.tsx';
 import { EnginePicker } from './EnginePicker.tsx';
 import { defaultEngine, engineLabel, reconcileEngine, type MinerUEngine } from './engine-choice.ts';
 import type { MinerURunner } from '@/core/mineru/runner.ts';
+import type { CloudJobService } from '@/core/mineru/cloud-jobs.ts';
 import { EmptyCard } from './EmptyCard.tsx';
 import { IconSources } from './icons.tsx';
 import './parse-page.css';
@@ -61,6 +62,25 @@ export interface ParsePageProps {
     makeRunner: (sourceId: string) => Promise<{ runner: import('@/core/mineru/runner.ts').MinerURunner } | { error: string }>;
   };
   /**
+   * MinerU 云端解析那条路（2026-11-29，用户要求加云端 OCR）。
+   *
+   * 与上面的 `cloudOcr`（DeepSeek 云 OCR）是两条不同的路：
+   * 那个走 api.deepseek.com、不出插图；这个走 mineru.net、会切出插图。
+   *
+   * 这里收的是「服务 + 读 Token 的函数」，**不收 Token 本身** ——
+   * Token 存在 secrets 分区，用到时才读，不进 props 就不会进任何日志。
+   *
+   * 不传 = 这个环境没有云端解析（浏览器直开），选择器上那条会禁用并写原因。
+   */
+  cloud?: {
+    available: boolean;
+    reason?: string | null;
+    /** 云任务状态机（IndexedDB 持久化，页面重开靠它续跑） */
+    jobs: CloudJobService;
+    /** 读 MinerU 官方 Token；没填返回 null */
+    readToken: () => Promise<string | null>;
+  };
+  /**
    * 记录解析运行（2026-11-17，用户要求任务栏也记文档解析）。
    *
    * 原样透传给 ConvertPanel —— 真正的运行在这里发生，
@@ -71,7 +91,7 @@ export interface ParsePageProps {
       sourceId: string;
       sourceTitle: string;
       pageRange: { from: number; to: number } | null;
-      engine: 'local' | 'deepseek';
+      engine: 'local' | 'deepseek' | 'cloud';
     }) => Promise<string>;
     finish: (
       id: string,
@@ -91,6 +111,7 @@ export function ParsePage({
   onOpenReader,
   onOpenOrganize,
   cloudOcr,
+  cloud,
   runRecorder,
 }: ParsePageProps) {
   const [state, setState] = useState<Load>({ kind: 'loading' });
@@ -106,8 +127,25 @@ export function ParsePage({
    * 初值用 defaultEngine：本地可用就本地（原有行为），
    * 本地不可用且云端可用才云 —— 与补救逻辑同一份规则，不各写一遍。
    */
+  /**
+   * MinerU 云端解析那条路现在能不能用（2026-11-29）。
+   *
+   * 两个条件缺一不可：桌面桥在（有上传通道）、且填了 Token。
+   * 缺 Token 不算「环境不支持」，所以在选择器里禁用并直接说「去设置里填 Token」——
+   * 这是用户自己能解决的事，不必让他点了按钮才看到错误。
+   */
+  const mineruCloudAvailable = Boolean(cloud?.available);
+  const mineruCloudReason = mineruCloudAvailable
+    ? null
+    : (cloud?.reason ?? '这个环境没有云端解析 —— 它需要桌面版。');
+
   const [engine, setEngine] = useState<MinerUEngine>(() =>
-    defaultEngine({ localOk: true, cloudOk: Boolean(cloudOcr?.available) }),
+    defaultEngine({
+      localOk: true,
+      cloudOk: Boolean(cloudOcr?.available),
+      mineruCloudOk: Boolean(cloud?.available),
+      ...(cloud?.reason ? { mineruCloudReason: cloud.reason } : {}),
+    }),
   );
   /** 云端 runner（按资料懒建；null = 还没建/建失败） */
   const [cloudRunner, setCloudRunner] = useState<MinerURunner | null>(null);
@@ -163,10 +201,12 @@ export function ParsePage({
     const next = reconcileEngine(engine, {
       localOk: true,
       cloudOk,
+      mineruCloudOk: mineruCloudAvailable,
       ...(cloudOcr?.reason ? { cloudReason: cloudOcr.reason } : {}),
+      ...(mineruCloudReason ? { mineruCloudReason } : {}),
     });
     if (next.changed) setEngine(next.engine);
-  }, [engine, cloudOk, cloudOcr?.reason]);
+  }, [engine, cloudOk, cloudOcr?.reason, mineruCloudAvailable, mineruCloudReason]);
 
   /**
    * 切到云端时懒建 runner。
@@ -386,11 +426,12 @@ export function ParsePage({
                 只在云端真的可用时才显示两个选项 ——
                 没有云 OCR 的环境不该看到一条永远点不了的选项。
               */}
-              {cloudOcr ? (
+              {cloudOcr || cloud ? (
                 <EnginePicker
                   value={engine}
                   onChange={setEngine}
-                  {...(cloudOcr.reason ? { cloudDisabledReason: cloudOcr.reason } : {})}
+                  {...(cloudOcr?.reason ? { cloudDisabledReason: cloudOcr.reason } : {})}
+                  {...(mineruCloudReason ? { mineruCloudDisabledReason: mineruCloudReason } : {})}
                 />
               ) : null}
 
@@ -422,6 +463,12 @@ export function ParsePage({
                  * 不传 runner = 面板自己取本地 MinerU 实现。
                  */
                 {...(engine === 'deepseek' && cloudRunner ? { runner: cloudRunner } : {})}
+                /*
+                 * MinerU 云端解析：把服务与读 Token 的函数透传下去。
+                 * 面板自己调 startCloudConversion / resumeCloudConversion，
+                 * 本页不碰 Token，也不碰上传。
+                 */
+                {...(cloud ? { cloud } : {})}
               />
             </div>
           ) : null}
