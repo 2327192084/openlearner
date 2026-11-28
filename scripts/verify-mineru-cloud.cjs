@@ -627,6 +627,37 @@ async function runLive(api) {
 // 入口
 // --------------------------------------------------------------------------
 
+/**
+ * 判据七：preload 的云端桥签名要和渲染侧的类型一致。
+ *
+ * 2026-11-29 真跑抓到的 bug：这里曾写成 `readFigure: (dir, name) => invoke(..., {dir, name})`
+ * 两个位置参数，而渲染侧按 `readFigure({dir, name})` 传**一个对象**，主进程收到
+ * `{dir: {dir, name}, name: undefined}`，每张图都回「缺少图片目录或文件名」——
+ * 89 张插图一张都没取回来，正文却一切正常，单测也全绿（测试用的是假传输层）。
+ *
+ * 这条判据不改 preload，只读源码比对签名，防止同样的错再写一遍。
+ */
+function verifyPreloadBridgeShape() {
+  log('\n=== 判据七：preload 的 mineruCloud 签名与渲染侧一致 ===');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'electron', 'preload.cjs'), 'utf8');
+  const start = src.indexOf('mineruCloud:');
+  record(start >= 0, 'preload 里有 mineruCloud 桥', start >= 0 ? '找到' : '没找到');
+  if (start < 0) return;
+  const block = src.slice(start, start + 4000);
+
+  const line = (block.match(/readFigure:[^\n]*/) ?? ['（没找到 readFigure）'])[0];
+  record(
+    /readFigure:\s*\(\s*request\s*\)/.test(block),
+    'readFigure 收一个对象参数（不是 (dir, name) 两个位置参数）',
+    line.slice(0, 70),
+  );
+  record(
+    block.includes('input.dir') && block.includes('input.name'),
+    'readFigure 把 dir / name 从那个对象里取出来再发给主进程',
+    block.includes('input.dir') ? '取的是对象字段' : '没取对象字段',
+  );
+}
+
 async function main() {
   log('=== 云端 MinerU 通道验收（源码抽取执行） ===');
 
@@ -647,6 +678,7 @@ async function main() {
     await verifyUrlAssembly(api);
     await verifyParamGuards(api);
     verifyFigureChannel(api, sandbox);
+    verifyPreloadBridgeShape();
 
     if (process.argv.includes('--live')) {
       await runLive(api);

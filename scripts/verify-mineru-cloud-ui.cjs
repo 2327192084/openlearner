@@ -37,6 +37,9 @@ const PROFILE = path.join(OUT, 'ol-cloud-profile');
 const PDF = process.env.VERIFY_PDF
   ? path.resolve(String(process.env.VERIFY_PDF))
   : path.join(ROOT, 'src', 'test', 'fixtures', 'scanned.pdf');
+/* 「有文字层」的对照样本：用来验入口对这类资料是关着的 */
+const TEXT_PDF =
+  process.env.VERIFY_TEXT_PDF || path.join(ROOT, 'src', 'test', 'fixtures', 'course.pdf');
 const EXPECT_FIGURES = process.env.VERIFY_FIGURES === '1';
 const WAIT_LOOPS = Number(process.env.VERIFY_WAIT_LOOPS || 120);
 const TOKEN_FILE = path.join(ROOT, '.tmp', 'mineru-token.txt');
@@ -559,6 +562,112 @@ async function panelState(cdp) {
         );
         await cdp.shot('cloud-09-reader-page2.png');
       }
+
+      /* ---------- 9. 全局搜索能不能搜到云端写回的正文 ----------
+       *
+       * 「正文进了库」和「全站都能搜到」是两件事：搜索走的是
+       * sourceSegments 的全文索引，写回只改了 segments 没动索引时，
+       * 阅读器看得到、搜索搜不到。所以这条必须单独验。
+       */
+      /*
+       * 搜什么词，必须从**这份资料自己的正文**里取。
+       *
+       * 第一次跑这条时写死了「线性表」（那是 3 页样本里的词），换成 36 页的
+       * 信号与系统教材后，正文写回一切正常、搜索却「一致没命中」—— 查的是
+       * 一本没有那个词的书。硬编码词会把「索引坏了」和「书里没这个词」混成
+       * 同一种失败，所以这里从阅读器首屏正文里取一个 4~8 字的中文词。
+       */
+      const searchTerm = (reader.text.match(/[\u4e00-\u9fa5]{4,8}/g) ?? [])[0] ?? '';
+      if (!searchTerm) {
+        rec('★ 全局搜索能搜到云端写回的正文（不是只有阅读器看得到）', false, '正文里取不出可搜的词');
+      }
+      const toSearch = await nav(cdp, '搜索');
+      rec('进入全局搜索页', toSearch === true);
+      await sleep(1200);
+      const searched = await cdp.eval(`(async () => {
+        const inp = document.querySelector('.spage__input');
+        if (!inp) return { ok: false };
+        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        set.call(inp, ${JSON.stringify(searchTerm)});
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 200));
+        const go = document.querySelector('.spage__go');
+        if (go) go.click();
+        return { ok: true };
+      })()`);
+      rec('搜索框能输入并发起搜索', searched.ok === true);
+      await sleep(3000);
+      const hits = await cdp.eval(`(() => {
+        const summary = document.querySelector('.spage__summary')?.textContent ?? '';
+        const groups = [...document.querySelectorAll('.spage__group')];
+        const sources = groups.map((g) => (g.querySelector('.spage__source')?.textContent || '').trim());
+        const body = (document.body.innerText || '').replace(/\s+/g, ' ');
+        return {
+          summary: summary.replace(/\s+/g, ' ').trim(),
+          groups: groups.length,
+          sources,
+          hasHitText: body.includes(${JSON.stringify(searchTerm)}),
+        };
+      })()`);
+      rec(
+        '★ 全局搜索能搜到云端写回的正文（不是只有阅读器看得到）',
+        hits.groups > 0 && hits.hasHitText === true,
+        `summary=${hits.summary.slice(0, 60)} 命中资料=${JSON.stringify(hits.sources)}`,
+      );
+      await cdp.shot('cloud-10-search.png');
+
+      /* ---------- 10. 入口只对「没有文字层」的资料开放 ----------
+       *
+       * 方案第 3 节要求：云端解析的入口只给无文本层 PDF。
+       * 这条不是靠「点了以后报错」实现的 —— 选中一份**本来就有文字层**的
+       * PDF 时，云端那张卡照样能选（它是个通用开关），但面板会把按钮换成
+       * 一句「这份资料不需要云端解析」+ 原因，并且**不出现**开始按钮。
+       *
+       * 上面第 2 段验的是「开放」，这里验的是「关闭」，两边都要有证据，
+       * 否则「只对无文本层开放」这句话就只被验了一半。
+       */
+      rec('回到资料页导入一份有文字层的 PDF', await nav(cdp, '资料'));
+      const doc2 = await cdp.send('DOM.getDocument', { depth: -1 });
+      const fi2 = await cdp.send('DOM.querySelector', {
+        nodeId: doc2.root.nodeId,
+        selector: 'input[type="file"][accept*=".pdf"], input[type="file"][accept*="pdf"]',
+      });
+      if (!fi2.nodeId) throw new Error('资料页没有文件输入框（第二次）');
+      await cdp.send('DOM.setFileInputFiles', { files: [TEXT_PDF], nodeId: fi2.nodeId });
+      await sleep(6000);
+
+      rec('进入文档解析页（看有文字层的那份）', await nav(cdp, '文档解析'));
+      const pickedText = await cdp.eval(`(() => {
+        const rows = [...document.querySelectorAll('.pp-source')];
+        const hit = rows.find((r) => (r.innerText || '').includes('course'));
+        if (!hit) return false;
+        hit.click();
+        return true;
+      })()`);
+      rec('选中那份有文字层的 PDF', pickedText === true);
+      await sleep(900);
+
+      // 把引擎切到云端，才能看到「云端不适用」的那一块
+      await cdp.eval(`(() => {
+        const cards = [...document.querySelectorAll('.engine-opt')];
+        const radio = cards[2]?.querySelector('input[type="radio"]');
+        if (radio) radio.click();
+        return true;
+      })()`);
+      await sleep(700);
+
+      const blocked = await panelState(cdp);
+      rec(
+        '★ 有文字层的 PDF：按钮被换成说明，不是点了才报错',
+        String(blocked.blocked).includes('不需要云端解析'),
+        `blocked=${blocked.blocked} 按钮=${JSON.stringify(blocked.buttons)}`,
+      );
+      rec(
+        '★ 有文字层的 PDF：面板上没有开始按钮',
+        !blocked.buttons.some((b) => b.includes('MinerU 云端解析')),
+        JSON.stringify(blocked.buttons),
+      );
+      await cdp.shot('cloud-11-blocked-text-layer.png');
     }
   } catch (err) {
     rec('脚本自身跑完', false, err instanceof Error ? err.message : String(err));

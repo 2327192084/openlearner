@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach } from 'vitest';
 import { LibraryService, LibraryError, backupFileName, validateBackup } from './library.ts';
 import { MemoryStorage } from './storage/memory-storage.ts';
 import { DEFAULT_SETTINGS, LIBRARY_SCHEMA_VERSION } from './model.ts';
+import { BackendService } from './backends.ts';
 
 /**
  * 学习库用例测试。
@@ -136,6 +137,35 @@ describe('备份导出与恢复', () => {
     const json = JSON.stringify(await service.exportBackup());
     expect(json).not.toContain('sk-super-secret-value-123456');
     expect(json).not.toContain('secrets');
+  });
+
+  /**
+   * MinerU 云端解析的 Token 也是凭据，同样不能进备份（2026-11-29 凌晨）。
+   *
+   * ## 为什么值得单独写一条
+   *
+   * 它走的是 `BackendService.setCredential('mineru-cloud', ...)` —— 一个**没有
+   * 对应后端配置**的合成 id。上面那条「不含 secrets 分区」覆盖的是直接往
+   * `secrets` 里塞记录的情形，这条覆盖真实保存路径：只要以后有人为了让
+   * 「设置页能列出 Token 状态」把它顺手存进 `settings`，备份就会带上它，
+   * 而用户导出备份是想发给别人/换机器的。
+   *
+   * 云端的全部承诺是「不点按钮就不上传」；Token 随备份外流等于把这个承诺
+   * 偷偷扩大到「凭据也会跟着文件走」。所以这条既是数据检查也是功能边界。
+   */
+  it('导出的 JSON 不含 MinerU Token（云端解析的凭据不进备份）', async () => {
+    await service.create('含 MinerU Token 的库');
+    const backends = new BackendService(storage);
+    await backends.setCredential('mineru-cloud', 'mineru-token-should-never-leak-abc123');
+
+    const json = JSON.stringify(await service.exportBackup());
+    expect(json).not.toContain('mineru-token-should-never-leak-abc123');
+    expect(json).not.toContain('mineru-cloud');
+
+    // 抹掉的只是导出副本：库里还读得到，否则用户每次重启都要重填
+    expect(await backends.readCredential('mineru-cloud')).toBe(
+      'mineru-token-should-never-leak-abc123',
+    );
   });
 
   /**
