@@ -118,6 +118,47 @@ interface OpenLeanerBridge {
       | { ok: false; error: string; trouble?: string }
     >;
   };
+
+  /**
+   * 云端 MinerU 解析（仅桌面端，2026-11-29）。
+   *
+   * 为什么要主进程：浏览器直连 mineru.net 会被 CORS 挡住，而且上传几百 MB
+   * 的 PDF 需要流式落盘。浏览器里没有这个对象 —— 判空集中在
+   * `core/mineru/cloud-client.ts` 的 `getMineruCloudTransport()`。
+   *
+   * 这里**只声明字段**：所有语义（状态归一、错误分类、脱敏、页数核对）
+   * 都在 `src/core/mineru/cloud-client.ts`，主进程只做传输与安全边界。
+   */
+  readonly mineruCloud?: {
+    readonly available: boolean;
+    readonly unavailableReason?: string;
+    /** 建批次 + PUT 字节；返回 submit 响应原文，由渲染侧解析 */
+    submit: (input: { bytes: ArrayBuffer; filename: string; dataId: string; token: string }) => Promise<
+      | { ok: true; raw: string; putStatus: number }
+      | { ok: false; kind: string; message: string; httpStatus?: number; raw?: string; putStatus?: number }
+    >;
+    /** 查一次进度；HTTP 非 2xx 也回 ok:true，由渲染侧判 */
+    status: (input: { batchId: string; token: string }) => Promise<
+      { ok: true; httpStatus: number; raw: string } | { ok: false; kind: string; message: string }
+    >;
+    /** 下载 zip 并解压；images[].name 是相对解压目录的路径 */
+    download: (input: { zipUrl: string; token: string; batchId?: string }) => Promise<
+      | {
+          ok: true;
+          dir: string;
+          contentList: Array<{ name: string; text: string }>;
+          images: Array<{ name: string; path: string; size: number }>;
+          entries: number;
+          skipped: string[];
+        }
+      | { ok: false; kind: string; message: string; httpStatus?: number; raw?: string }
+    >;
+    /** 取一张插图（dir 必须落在 userData/mineru-cloud 内） */
+    readFigure: (input: { dir: string; name: string }) => Promise<
+      | { ok: true; dataUri: string; mimeType: string; byteSize: number }
+      | { ok: false; kind: string; message: string }
+    >;
+  };
 }
 
 interface Window {

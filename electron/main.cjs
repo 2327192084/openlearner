@@ -16,6 +16,9 @@ const { app, BrowserWindow, Menu, shell, dialog, session, ipcMain } = require('e
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
+const zlib = require('node:zlib');
+const { Transform, Readable } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 
 /**
  * 「用户指定的学习库位置」记在哪（2026-11-11）。
@@ -1847,6 +1850,929 @@ function registerMineruFigureIpc() {
 }
 
 // --------------------------------------------------------------------------
+// 云端 MinerU 解析代理（2026-11-29）
+// --------------------------------------------------------------------------
+//
+// ## 为什么需要这条通道
+//
+// 扫描件解析原本只能靠本机 MinerU（Python 环境 + 2.7GB 模型）。用户要求
+// 「没装 MinerU 也能解析」，所以走 MinerU 官方 HTTP API：申请上传地址 →
+// PUT 原文件 → 轮询批次状态 → 下载结果 zip。三步都必须在主进程做 ——
+// 渲染进程从 file:// 发请求会带 Origin: null，跨源被挡；而结果 zip 可能
+// 上百 MB，读进渲染进程内存同样不可接受。
+//
+// ## 为什么不能做成通用 HTTP 代理
+//
+// 上面 chat / 搜索两条通道的注释已经把理由写清楚了：通用代理等于给渲染
+// 进程开一个无限制出网能力，一旦有 XSS 就能扫内网、读云厂商元数据。
+// 这里更严格：**API 请求的 URL 完全由主进程拼**（渲染进程只说 action 与
+// 参数），只有预签名地址与 zip 地址来自云端响应，所以那两个地址必须过
+// 域名白名单（只认 MinerU 自己的存储域）并且排除内网。
+//
+// ## 返回值的分工
+//
+// 主进程**不解析**批次状态、进度与结果 JSON。原因不是偷懒：状态字段会随
+// 云端版本漂移（实测没有 extract_progress 字段，也没出现过 converting
+// 状态），解析逻辑只该有一份、放在渲染进程；主进程负责的是「正文完整、
+// 体积有上限、失败能分类、token 不外泄」。
+//
+// ## 代码为什么抽成顶层函数
+//
+// `scripts/verify-mineru-cloud.cjs` 从源码里抽出这些函数原样执行（和
+// verify-electron-proxy.cjs 同一套办法）。内联在 ipcMain.handle 里就只能
+// 启动整个 Electron 来验，等于验不了；而这里守的是「能不能被利用去连内网 /
+// 能不能写穿目录」这类边界，必须可回归。
+
+/** 云端解析 API 的固定前缀。渲染进程只能给 action 与参数，拼不出别的地址 */
+const MINERU_CLOUD_API_ORIGIN = 'https://mineru.net/api/v4';
+
+/**
+ * 允许的存储域后缀。
+ *
+ * 实测两处：结果 zip 在 cdn-mineru.openxlab.org.cn，预签名 PUT 在
+ * mineru.oss-cn-shanghai.aliyuncs.com。按后缀而不是按精确主机匹配，
+ * 是为了云端换 bucket / CDN 时通道不至于整条失效；但必须带点号比较，
+ * 否则 `evil-aliyuncs.com` 这种仿冒域会被 endWith 放进来。
+ */
+const MINERU_CLOUD_ZIP_HOST_SUFFIXES = ['openxlab.org.cn', 'aliyuncs.com'];
+
+/** 申请上传地址应当很快返回；60s 已覆盖弱网下的 TLS 握手 */
+const MINERU_CLOUD_SUBMIT_TIMEOUT_MS = 60_000;
+
+/** 状态查询是轻量 GET，不该等太久，否则轮询请求会互相堆叠 */
+const MINERU_CLOUD_STATUS_TIMEOUT_MS = 30_000;
+
+/** 上传原文件与下载结果 zip 都可能几十上百 MB，按分钟计 */
+const MINERU_CLOUD_TRANSFER_TIMEOUT_MS = 300_000;
+
+/** 状态响应体上限：正常只有几 KB，1MB 已很宽松 */
+const MINERU_CLOUD_MAX_STATUS_BYTES = 1024 * 1024;
+
+/*
+ * 解压的三道上限。
+ *
+ * 这不是防自己人：zip 来自云端，也可能被替换（虽然走 https）。几百 KB
+ * 的压缩包解出几十 GB 是经典压缩炸弹，主进程被撑爆就是整个应用不可用，
+ * 所以按「条目数 / 单条 / 总量」三层拦，任何一层超了直接中止。
+ */
+const MINERU_CLOUD_MAX_ENTRIES = 2000;
+const MINERU_CLOUD_MAX_ENTRY_BYTES = 300 * 1024 * 1024;
+const MINERU_CLOUD_MAX_TOTAL_BYTES = 1536 * 1024 * 1024;
+
+/** 页面能直接显示的图片类型（MinerU 结果里的插图基本都是 jpg / png） */
+const MINERU_CLOUD_IMAGE_MIME = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp', '.bmp': 'image/bmp', '.gif': 'image/gif' };
+
+/**
+ * 把 token 从任意文本里抹掉。
+ *
+ * 为什么不用正则 replace：token 是外部输入，可能带正则元字符，拼进
+ * RegExp 会导致要么替换不到、要么抛异常；而这段代码恰恰在错误路径上，
+ * 再抛一次异常就等于把本来的错误盖掉。split / join 没有这个问题，
+ * 也不依赖 token 的形状。
+ *
+ * @param {string} text
+ * @param {string} token
+ * @returns {string}
+ */
+function redactMineruToken(text, token) {
+  const source = typeof text === 'string' ? text : String(text ?? '');
+  const secret = typeof token === 'string' ? token.trim() : '';
+  if (!secret) return source;
+  return source.split(secret).join('***');
+}
+
+/**
+ * 判断一个存储地址能不能被请求（下载 zip 与 PUT 原文件共用）。
+ *
+ * 规则只有三条：必须 https、不能是内网、主机后缀必须在白名单里。
+ * 回环地址这里**不给例外** —— 本地没有「MinerU 存储」这种东西，
+ * 留例外只是多一条被利用的路。
+ *
+ * @param {string} url
+ * @returns {{ ok: true } | { ok: false, kind: string, message: string }}
+ */
+function checkMineruCloudZipUrl(url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return { ok: false, kind: 'invalid-url', message: '存储地址不是合法的 URL' };
+  }
+
+  if (parsed.protocol !== 'https:') {
+    return { ok: false, kind: 'invalid-url', message: '存储地址必须用 https' };
+  }
+
+  if (isPrivateHost(parsed.hostname)) {
+    return { ok: false, kind: 'forbidden-host', message: '不允许访问内网地址' };
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const allowed = MINERU_CLOUD_ZIP_HOST_SUFFIXES.some(
+    (suffix) => host === suffix || host.endsWith(`.${suffix}`),
+  );
+  if (!allowed) {
+    return {
+      ok: false,
+      kind: 'forbidden-host',
+      message: `只允许从 MinerU 的存储域下载（收到 ${host}）`,
+    };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * 把一个 zip entry 名解析成解压目录里的绝对路径，并挡住 zip-slip。
+ *
+ * 为什么必须挡：entry 名完全由压缩包内容决定（云端产物，也可能被替换）。
+ * 一个叫 `../../../../AppData/Roaming/...` 的 entry 能让解压写出目录外，
+ * 覆盖配置文件甚至可执行文件 —— 这是 zip 解压最经典的漏洞。
+ *
+ * 拒绝得比「规范」更宽：反斜杠、盘符、开头的斜杠都直接算越界。
+ * zip 规范里路径分隔符只有 `/`，出现这些写法说明这个包是构造过的，
+ * 不值得去猜它「本意」是什么。
+ *
+ * @param {string} rootDir 解压根目录（绝对路径）
+ * @param {string} entryName 压缩包里的条目名
+ * @returns {{ ok: true, target: string } | { ok: false, kind: string, message: string }}
+ */
+function safeEntryPath(rootDir, entryName) {
+  const root = path.resolve(rootDir);
+  const name = typeof entryName === 'string' ? entryName : '';
+
+  if (!name || name.includes('\u0000')) {
+    return { ok: false, kind: 'forbidden-path', message: '压缩包里有空文件名' };
+  }
+  if (name.includes('\\') || name.includes(':') || name.startsWith('/')) {
+    return { ok: false, kind: 'forbidden-path', message: `压缩包里有可疑路径（${name}）` };
+  }
+  // 任何位置的 `..` 都拒，而不是只拒路径段等于 `..`：
+  // `a/..b/c` 这种写法在 Windows 上同样可能被解析成上级目录
+  if (name.includes('..')) {
+    return { ok: false, kind: 'forbidden-path', message: `压缩包里有越界路径（${name}）` };
+  }
+
+  const target = path.resolve(root, name);
+  if (target !== root && !target.startsWith(root + path.sep)) {
+    return { ok: false, kind: 'forbidden-path', message: `压缩包里有越界路径（${name}）` };
+  }
+
+  return { ok: true, target };
+}
+
+/**
+ * 读响应正文，超过上限就中断。
+ *
+ * 为什么不直接 `response.text()`：那会先把整个正文读进内存再判断，
+ * 一个坏端点（或伪造的状态响应）就能把主进程撑爆。
+ * 返回 null 表示超限，由调用方转成 too-large。
+ *
+ * @param {Response} response
+ * @param {number} maxBytes
+ * @returns {Promise<string | null>}
+ */
+async function readCloudResponseText(response, maxBytes) {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => {});
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString('utf8');
+}
+
+/**
+ * 把网络层异常转成统一形状。
+ *
+ * 为什么单独抽：三个请求的失败处理必须一致，而且错误文本要过 redact ——
+ * fetch 抛出的 message 里可能带完整 URL（预签名地址本身含凭据），
+ * 原样交给渲染进程就等于把凭据写进了界面与日志。
+ *
+ * @param {unknown} err
+ * @param {string} token
+ * @param {string} fallbackMessage
+ */
+function mineruCloudNetworkError(err, token, fallbackMessage) {
+  if (err && err.name === 'TimeoutError') {
+    return { ok: false, kind: 'timeout', message: '云端请求超时' };
+  }
+  const raw = err instanceof Error ? err.message : String(err);
+  return {
+    ok: false,
+    kind: 'network',
+    message: redactMineruToken(`${fallbackMessage}（${raw.slice(0, 160)}）`, token),
+  };
+}
+
+/**
+ * 申请上传地址的完整 URL。
+ *
+ * 抽成函数只是为了让验收脚本能断言「这个地址完全由主进程拼」——
+ * 渲染进程传不进任何 URL 片段。
+ */
+function mineruCloudSubmitUrl() {
+  return `${MINERU_CLOUD_API_ORIGIN}/file-urls/batch`;
+}
+
+/**
+ * 状态查询的完整 URL。
+ *
+ * batchId 由调用方先按形状校验（只有字母数字与连字符），所以这里不做
+ * 转义 —— 校验本身就是「不让渲染进程拼路径」那道闸。
+ */
+function mineruCloudStatusUrl(batchId) {
+  return `${MINERU_CLOUD_API_ORIGIN}/extract-results/batch/${batchId}`;
+}
+
+/**
+ * 申请上传地址并把原文件 PUT 上去。
+ *
+ * 返回里的 raw 是申请接口的**响应正文原文**，batch_id 由渲染进程解析 ——
+ * 主进程只取 `data.file_urls[0]` 这一个字段。这样云端返回结构变化时，
+ * 只需要改渲染进程那一份解析。
+ *
+ * @param {{ bytes?: ArrayBuffer | ArrayBufferView, filename?: string, dataId?: string, token?: string }} payload
+ */
+async function mineruCloudSubmit(payload) {
+  const body = payload && typeof payload === 'object' ? payload : {};
+  const token = typeof body.token === 'string' ? body.token.trim() : '';
+  const filename = typeof body.filename === 'string' ? body.filename.trim() : '';
+  const dataId = typeof body.dataId === 'string' ? body.dataId.trim() : '';
+
+  const input = body.bytes;
+  const bytes = input instanceof ArrayBuffer
+    ? Buffer.from(input)
+    : ArrayBuffer.isView(input)
+      ? Buffer.from(input.buffer, input.byteOffset, input.byteLength)
+      : null;
+
+  if (!token) {
+    return { ok: false, kind: 'invalid-request', message: '缺少 MinerU token' };
+  }
+  if (!filename || filename.length > 200 || !/^[^\u0000-\u001f\\/:*?"<>|]+$/.test(filename)) {
+    return { ok: false, kind: 'invalid-request', message: '文件名不合法' };
+  }
+  // data_id 由渲染进程生成，形状固定成 uuid 那种；它只进请求体、不落盘
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(dataId)) {
+    return { ok: false, kind: 'invalid-request', message: 'data_id 不合法' };
+  }
+  if (!bytes || bytes.byteLength === 0) {
+    return { ok: false, kind: 'invalid-request', message: '没有拿到文件字节' };
+  }
+
+  const apiUrl = mineruCloudSubmitUrl();
+
+  /*
+   * 请求体按实测的固定形状拼：is_ocr 让云端走 OCR，model_version=vlm
+   * 是唯一实测能跑通的模型（pipeline 版返回的结构不同），language=ch
+   * 与产品的中文场景一致。
+   */
+  const requestBody = JSON.stringify({
+    files: [{ name: filename, data_id: dataId, is_ocr: true }],
+    model_version: 'vlm',
+    language: 'ch',
+  });
+
+  let response;
+  try {
+    response = await fetch(apiUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: requestBody,
+      signal: AbortSignal.timeout(MINERU_CLOUD_SUBMIT_TIMEOUT_MS),
+      redirect: 'error',
+    });
+  } catch (err) {
+    return mineruCloudNetworkError(err, token, '申请上传地址失败');
+  }
+
+  const raw = await readCloudResponseText(response, MINERU_CLOUD_MAX_STATUS_BYTES);
+  if (raw === null) {
+    return { ok: false, kind: 'too-large', message: '申请上传地址的响应过大，已中断' };
+  }
+  if (!response.ok) {
+    return {
+      ok: false,
+      kind: 'http-error',
+      httpStatus: response.status,
+      message: `MinerU 返回 HTTP ${response.status}`,
+      raw,
+    };
+  }
+
+  // 只取预签名地址这一个字段；其余（batch_id、code）都留给渲染进程
+  let fileUrl = '';
+  try {
+    const parsed = JSON.parse(raw);
+    const list = parsed && parsed.data && parsed.data.file_urls;
+    if (Array.isArray(list) && typeof list[0] === 'string') fileUrl = list[0];
+  } catch {
+    /* 不是 JSON，下面统一按 bad-response 处理 */
+  }
+  if (!fileUrl) {
+    return { ok: false, kind: 'bad-response', message: '云端没有返回上传地址' };
+  }
+
+  const putTarget = checkMineruCloudZipUrl(fileUrl);
+  if (!putTarget.ok) {
+    return {
+      ok: false,
+      kind: 'bad-response',
+      message: '云端返回的上传地址不在允许的存储域',
+    };
+  }
+
+  let putResponse;
+  try {
+    putResponse = await fetch(fileUrl, {
+      method: 'PUT',
+      /*
+       * 故意不设 Content-Type。
+       *
+       * 实测：这个预签名 URL 把 Content-Type 签进去了，带一个不一致的值
+       * OSS 会直接 403（fetch 对 Buffer 默认不设 Content-Type，正好）。
+       */
+      body: bytes,
+      signal: AbortSignal.timeout(MINERU_CLOUD_TRANSFER_TIMEOUT_MS),
+      redirect: 'error',
+    });
+  } catch (err) {
+    return mineruCloudNetworkError(err, token, '上传文件失败');
+  }
+
+  // 上传响应体没有信息量，读掉以释放连接
+  await putResponse.arrayBuffer().catch(() => {});
+
+  if (!putResponse.ok) {
+    return {
+      ok: false,
+      kind: 'put-failed',
+      putStatus: putResponse.status,
+      message: `上传文件失败（HTTP ${putResponse.status}）`,
+    };
+  }
+
+  return { ok: true, raw, putStatus: putResponse.status };
+}
+
+/**
+ * 查一次批次状态。
+ *
+ * 只把 httpStatus 与正文原样交回；state / err_msg / full_zip_url 都在正文里，
+ * 由渲染进程解析（理由见本节开头「返回值的分工」）。
+ *
+ * @param {{ batchId?: string, token?: string }} payload
+ */
+async function mineruCloudStatus(payload) {
+  const body = payload && typeof payload === 'object' ? payload : {};
+  const batchId = typeof body.batchId === 'string' ? body.batchId.trim() : '';
+  const token = typeof body.token === 'string' ? body.token.trim() : '';
+
+  // 形状校验不是为了好看：batchId 会被拼进 URL 路径，
+  // 不校验就等于让渲染进程决定请求哪个接口
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(batchId)) {
+    return { ok: false, kind: 'invalid-batch', message: '批次 id 不合法' };
+  }
+  if (!token) {
+    return { ok: false, kind: 'invalid-request', message: '缺少 MinerU token' };
+  }
+
+  const apiUrl = mineruCloudStatusUrl(batchId);
+
+  let response;
+  try {
+    response = await fetch(apiUrl, {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(MINERU_CLOUD_STATUS_TIMEOUT_MS),
+      redirect: 'error',
+    });
+  } catch (err) {
+    return mineruCloudNetworkError(err, token, '查询解析状态失败');
+  }
+
+  const raw = await readCloudResponseText(response, MINERU_CLOUD_MAX_STATUS_BYTES);
+  if (raw === null) {
+    return { ok: false, kind: 'too-large', message: '状态响应超过 1MB，已中断' };
+  }
+
+  /*
+   * 即使 HTTP !ok 也返回 ok:true：4xx 的正文里通常带着云端的 code / msg
+   * （例如 token 无效），那是渲染进程判断「该重试还是该换 token」的依据。
+   * 只有网络层失败才算 ok:false。
+   */
+  return { ok: true, httpStatus: response.status, raw };
+}
+
+/**
+ * 流式解压结果 zip。
+ *
+ * ## 为什么自己解析中央目录
+ *
+ * jszip 的便利接口要求把整个 zip 读成 Buffer。结果 zip 实测可以到 200MB
+ * 以上，读进主进程内存再解压等于内存翻倍；而 jszip 的流式接口只支持
+ * nodebuffer 输入，绕不开「先读全量」这一步。
+ *
+ * ## 为什么按 entry 逐个流式解压
+ *
+ * zip 的每个 entry 都是独立的 deflate 流，从中央目录拿到
+ * `本地头偏移 + 压缩后长度` 就能定位。于是可以「一个条目一个读写流」，
+ * 任何时刻内存里只有几十 KB 的块 —— 压缩炸弹也被三层上限挡住。
+ *
+ * 目录条目（以 / 结尾）、加密条目、不支持的压缩方法都跳过并记名字，
+ * 不让一个奇怪条目毁掉整次解析。
+ *
+ * @param {string} zipPath
+ * @param {string} outDir
+ */
+async function extractCloudZip(zipPath, outDir) {
+  const fd = fs.openSync(zipPath, 'r');
+  try {
+    const fileSize = fs.fstatSync(fd).size;
+
+    /*
+     * EOCD 在文件末尾，后面可能跟着最多 64KB 的注释，所以要在这个窗口里
+     * 从后往前找签名 0x06054b50（PK\x05\x06）。
+     */
+    const tailLength = Math.min(fileSize, 65_557);
+    const tail = Buffer.alloc(tailLength);
+    fs.readSync(fd, tail, 0, tailLength, fileSize - tailLength);
+
+    let eocd = -1;
+    for (let i = tail.length - 22; i >= 0; i--) {
+      if (tail.readUInt32LE(i) === 0x06054b50) {
+        eocd = i;
+        break;
+      }
+    }
+    if (eocd < 0) {
+      return { ok: false, kind: 'bad-zip', message: '结果包结构不完整（找不到中央目录）' };
+    }
+
+    const totalEntries = tail.readUInt16LE(eocd + 10);
+    const cdSize = tail.readUInt32LE(eocd + 12);
+    const cdOffset = tail.readUInt32LE(eocd + 16);
+
+    /*
+     * ZIP64 的这三个字段会写成 0xFFFF / 0xFFFFFFFF 占位。MinerU 的结果包
+     * 不到这个量级，遇到就说明包被换过，直接拒绝比猜着解析安全。
+     */
+    if (
+      totalEntries === 0xffff ||
+      cdSize === 0xffffffff ||
+      cdOffset === 0xffffffff
+    ) {
+      return { ok: false, kind: 'bad-zip', message: '不支持 ZIP64 结果包' };
+    }
+    if (totalEntries > MINERU_CLOUD_MAX_ENTRIES) {
+      return {
+        ok: false,
+        kind: 'too-large',
+        message: `结果包条目数超过 ${MINERU_CLOUD_MAX_ENTRIES}，已中止`,
+      };
+    }
+    if (cdOffset + cdSize > fileSize) {
+      return { ok: false, kind: 'bad-zip', message: '结果包中央目录越界' };
+    }
+
+    const cd = Buffer.alloc(cdSize);
+    fs.readSync(fd, cd, 0, cdSize, cdOffset);
+
+    // 重下同一个批次时先清空，避免旧文件混进 images / contentList
+    fs.rmSync(outDir, { recursive: true, force: true });
+    fs.mkdirSync(outDir, { recursive: true });
+
+    const skipped = [];
+    let extracted = 0;
+    let totalUncompressed = 0;
+    let pointer = 0;
+
+    while (pointer + 46 <= cd.length) {
+      if (cd.readUInt32LE(pointer) !== 0x02014b50) break;
+
+      const flags = cd.readUInt16LE(pointer + 8);
+      const method = cd.readUInt16LE(pointer + 10);
+      const compressedSize = cd.readUInt32LE(pointer + 20);
+      const uncompressedSize = cd.readUInt32LE(pointer + 24);
+      const nameLength = cd.readUInt16LE(pointer + 28);
+      const extraLength = cd.readUInt16LE(pointer + 30);
+      const commentLength = cd.readUInt16LE(pointer + 32);
+      const localOffset = cd.readUInt32LE(pointer + 42);
+      const entryName = cd
+        .subarray(pointer + 46, pointer + 46 + nameLength)
+        .toString('utf8');
+
+      pointer += 46 + nameLength + extraLength + commentLength;
+
+      // 目录条目本身不需要落盘
+      if (!entryName || entryName.endsWith('/')) continue;
+
+      // 加密条目（bit 0）解不开；不认识的压缩方法同理
+      if (flags & 0x1) {
+        skipped.push(entryName);
+        continue;
+      }
+      if (method !== 0 && method !== 8) {
+        skipped.push(entryName);
+        continue;
+      }
+
+      const target = safeEntryPath(outDir, entryName);
+      if (!target.ok) {
+        skipped.push(entryName);
+        continue;
+      }
+
+      if (uncompressedSize > MINERU_CLOUD_MAX_ENTRY_BYTES) {
+        return {
+          ok: false,
+          kind: 'too-large',
+          message: `结果包里的单个文件超过 300MB（${entryName}），已中止`,
+        };
+      }
+      /*
+       * 中央目录里的 uncompressedSize 也是压缩包提供的数字，不能全信，
+       * 但这里先用它做快速拒绝；真正的上限由解压流里的计数器兜底。
+       */
+      totalUncompressed += uncompressedSize;
+      if (totalUncompressed > MINERU_CLOUD_MAX_TOTAL_BYTES) {
+        return {
+          ok: false,
+          kind: 'too-large',
+          message: '结果包解压后总量超过 1.5GB，已中止',
+        };
+      }
+
+      /*
+       * 数据起点必须按**本地头**算：本地头的扩展字段长度可以和中央目录
+       * 不一致，直接用中央目录的 46 字节偏移会读错位置。
+       */
+      const localHeader = Buffer.alloc(30);
+      const headerRead = fs.readSync(fd, localHeader, 0, 30, localOffset);
+      if (headerRead < 30 || localHeader.readUInt32LE(0) !== 0x04034b50) {
+        skipped.push(entryName);
+        continue;
+      }
+      const localNameLength = localHeader.readUInt16LE(26);
+      const localExtraLength = localHeader.readUInt16LE(28);
+      const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+
+      fs.mkdirSync(path.dirname(target.target), { recursive: true });
+
+      if (compressedSize === 0) {
+        fs.writeFileSync(target.target, Buffer.alloc(0));
+        extracted += 1;
+        continue;
+      }
+
+      const source = fs.createReadStream(zipPath, {
+        start: dataStart,
+        end: dataStart + compressedSize - 1,
+      });
+
+      let written = 0;
+      let oversize = false;
+      const guard = new Transform({
+        transform(chunk, _encoding, callback) {
+          written += chunk.length;
+          if (written > MINERU_CLOUD_MAX_ENTRY_BYTES) {
+            oversize = true;
+            callback(new Error('entry-too-large'));
+            return;
+          }
+          callback(null, chunk);
+        },
+      });
+
+      const stages = method === 8
+        ? [source, zlib.createInflateRaw(), guard, fs.createWriteStream(target.target)]
+        : [source, guard, fs.createWriteStream(target.target)];
+
+      try {
+        await pipeline(...stages);
+        extracted += 1;
+      } catch {
+        // 解坏一个条目只丢这一个；把半截文件删掉，避免被当成完整产物读
+        try {
+          fs.rmSync(target.target, { force: true });
+        } catch {
+          /* 删不掉就算了，下次重下会整目录清空 */
+        }
+        if (oversize) {
+          return {
+            ok: false,
+            kind: 'too-large',
+            message: `结果包里的单个文件解压后超过 300MB（${entryName}），已中止`,
+          };
+        }
+        skipped.push(entryName);
+      }
+    }
+
+    return { ok: true, entries: extracted, skipped };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * 列出解压目录里的所有文件（绝对路径）。
+ *
+ * 为什么不按固定文件名去 readFileSync：云端产物的目录结构随版本变过，
+ * 「先枚举再按规则挑」比「猜路径」稳；也顺带让 zip-slip 之后的实际落盘
+ * 位置成为唯一事实来源。
+ *
+ * @param {string} rootDir
+ * @returns {string[]}
+ */
+function walkExtractedFiles(rootDir) {
+  const root = path.resolve(rootDir);
+  const out = [];
+
+  const walk = (dir) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (entry.isFile()) out.push(full);
+    }
+  };
+
+  walk(root);
+  return out;
+}
+
+/**
+ * 收集 extracted/images 下的插图。
+ *
+ * 只认 images/ 这一层：MinerU 把正文图固定放这里，别处（如模型输出）
+ * 也有图片文件，混进来只会让渲染进程多读无用的字节。
+ *
+ * @param {string} rootDir
+ */
+function listExtractedImages(rootDir) {
+  const root = path.resolve(rootDir);
+  const out = [];
+
+  for (const full of walkExtractedFiles(root)) {
+    const rel = path.relative(root, full);
+    const segments = rel.split(path.sep);
+    if (segments[0] !== 'images') continue;
+    const mimeType = MINERU_CLOUD_IMAGE_MIME[path.extname(full).toLowerCase()];
+    if (!mimeType) continue;
+    let size = 0;
+    try {
+      size = fs.statSync(full).size;
+    } catch {
+      continue;
+    }
+    // name 用相对路径（images/xxx.jpg）：页面要把它回传给取图通道
+    out.push({ name: segments.join('/'), path: full, size });
+  }
+
+  return out;
+}
+
+/**
+ * 下载结果 zip 并解压。
+ *
+ * ## 为什么落盘前不读进内存
+ *
+ * 结果 zip 实测可到 200MB 以上，readFile 到 Buffer 会让主进程内存峰值
+ * 直接翻倍；这里用 pipeline 把响应流写进文件，任何时刻只有一块在内存里。
+ *
+ * ## 目录名怎么来
+ *
+ * 优先用渲染进程从状态响应里拿到的 batchId（形状已校验，且它比 zip 文件名
+ * 更能对应一次解析）；没有就从 zip 文件名推一个，并只保留
+ * `[A-Za-z0-9_-]` —— URL 里的内容绝不直接拼进路径。
+ *
+ * @param {{ zipUrl?: string, token?: string, batchId?: string }} payload
+ * @param {{ rootDir?: string }} [options] 仅给验收脚本用；IPC 不传
+ */
+async function mineruCloudDownload(payload, options) {
+  const body = payload && typeof payload === 'object' ? payload : {};
+  const zipUrl = typeof body.zipUrl === 'string' ? body.zipUrl : '';
+  const token = typeof body.token === 'string' ? body.token : '';
+  const rawBatchId = typeof body.batchId === 'string' ? body.batchId.trim() : '';
+
+  const target = checkMineruCloudZipUrl(zipUrl);
+  if (!target.ok) return target;
+
+  /*
+   * rootDir 只由主进程决定（或验收脚本注入）。handler 不会把渲染进程
+   * 传的 rootDir 透传进来 —— 那等于让页面指定写盘位置。
+   */
+  const rootDir = options && typeof options.rootDir === 'string' && options.rootDir
+    ? options.rootDir
+    : path.join(app.getPath('userData'), 'mineru-cloud');
+
+  let dirName = /^[A-Za-z0-9-]{8,64}$/.test(rawBatchId) ? rawBatchId : '';
+  if (!dirName) {
+    const base = path.basename(new URL(zipUrl).pathname).replace(/\.zip$/i, '');
+    dirName = base.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 64) || 'result';
+  }
+
+  const jobDir = path.join(rootDir, dirName);
+  const zipPath = path.join(jobDir, 'zip', 'result.zip');
+  const outDir = path.join(jobDir, 'extracted');
+  fs.mkdirSync(path.dirname(zipPath), { recursive: true });
+
+  let response;
+  try {
+    response = await fetch(zipUrl, {
+      method: 'GET',
+      /*
+       * 不带 Authorization：这是预签名地址，签名与过期时间都在 query 里，
+       * 额外塞一个鉴权头反而可能让 OSS 认为签名不一致（实测下载不需要 token）。
+       */
+      signal: AbortSignal.timeout(MINERU_CLOUD_TRANSFER_TIMEOUT_MS),
+      redirect: 'error',
+    });
+  } catch (err) {
+    return mineruCloudNetworkError(err, token, '下载结果失败');
+  }
+
+  if (!response.ok) {
+    return {
+      ok: false,
+      kind: 'http-error',
+      httpStatus: response.status,
+      message: `下载结果失败（HTTP ${response.status}）`,
+    };
+  }
+  if (!response.body) {
+    return { ok: false, kind: 'bad-response', message: '下载结果没有正文' };
+  }
+
+  let received = 0;
+  const guard = new Transform({
+    transform(chunk, _encoding, callback) {
+      received += chunk.length;
+      if (received > MINERU_CLOUD_MAX_TOTAL_BYTES) {
+        callback(new Error('zip-too-large'));
+        return;
+      }
+      callback(null, chunk);
+    },
+  });
+
+  try {
+    await pipeline(Readable.fromWeb(response.body), guard, fs.createWriteStream(zipPath));
+  } catch (err) {
+    try {
+      fs.rmSync(zipPath, { force: true });
+    } catch {
+      /* 半截文件删不掉就留着，下次重下会覆盖 */
+    }
+    if (err instanceof Error && err.message === 'zip-too-large') {
+      return { ok: false, kind: 'too-large', message: '结果压缩包超过 1.5GB，已中断' };
+    }
+    return mineruCloudNetworkError(err, token, '保存结果失败');
+  }
+
+  const extracted = await extractCloudZip(zipPath, outDir);
+  if (!extracted.ok) return extracted;
+
+  const contentList = [];
+  for (const full of walkExtractedFiles(outDir)) {
+    if (!path.basename(full).endsWith('_content_list.json')) continue;
+    try {
+      contentList.push({ name: path.basename(full), text: fs.readFileSync(full, 'utf8') });
+    } catch {
+      /* 读不到就当没有；正文缺失会由渲染进程报「解析结果为空」 */
+    }
+  }
+
+  return {
+    ok: true,
+    dir: outDir,
+    contentList,
+    images: listExtractedImages(outDir),
+    entries: extracted.entries,
+    skipped: extracted.skipped,
+  };
+}
+
+/**
+ * 读一张云端解析的插图，转成 data URI。
+ *
+ * ## 为什么还要再校验一次路径
+ *
+ * dir 与 name 都来自渲染进程。只校验「name 落在 dir 里」是不够的：
+ * dir 本身也可以是 `C:\\Users\\...`，那就成了一条读任意文件的通道。
+ * 所以 dir 必须先落在 mineru-cloud 根目录内，name 再过 safeEntryPath。
+ *
+ * ## 为什么返回 data URI
+ *
+ * 渲染进程没有 fs 权限，file:// 读 userData 又会被 CSP 拦；
+ * data URI 是唯一不需要放宽任何边界的做法（与本机 mineru-figure 一致）。
+ *
+ * @param {{ dir?: string, name?: string }} payload
+ * @param {{ rootDir?: string }} [options] 仅给验收脚本用；IPC 不传
+ */
+function readCloudFigure(payload, options) {
+  const body = payload && typeof payload === 'object' ? payload : {};
+  const dir = typeof body.dir === 'string' ? body.dir : '';
+  const name = typeof body.name === 'string' ? body.name : '';
+
+  if (!dir || !name) {
+    return { ok: false, kind: 'invalid-request', message: '缺少图片目录或文件名' };
+  }
+
+  const cloudRoot = options && typeof options.rootDir === 'string' && options.rootDir
+    ? path.resolve(options.rootDir)
+    : path.resolve(app.getPath('userData'), 'mineru-cloud');
+  const jobDir = path.resolve(dir);
+  if (jobDir !== cloudRoot && !jobDir.startsWith(cloudRoot + path.sep)) {
+    return { ok: false, kind: 'forbidden-path', message: '只允许读取云端解析目录里的图片' };
+  }
+
+  const inside = safeEntryPath(jobDir, name);
+  if (!inside.ok) return inside;
+
+  const mimeType = MINERU_CLOUD_IMAGE_MIME[path.extname(inside.target).toLowerCase()];
+  if (!mimeType) {
+    return { ok: false, kind: 'unsupported-image', message: '这不是可显示的图片格式' };
+  }
+
+  let data;
+  try {
+    data = fs.readFileSync(inside.target);
+  } catch {
+    return { ok: false, kind: 'not-found', message: '图片不存在（解析缓存可能已被清理）' };
+  }
+
+  return {
+    ok: true,
+    dataUri: `data:${mimeType};base64,${data.toString('base64')}`,
+    mimeType,
+    byteSize: data.length,
+  };
+}
+
+/**
+ * 注册云端解析的两条 IPC。
+ *
+ * handler 只做分派与兜底：参数校验在各自的顶层函数里做，这样验收脚本
+ * 直接调用那些函数时走的是同一套校验，不存在「脚本测一份、线上跑另一份」。
+ */
+function registerMineruCloud() {
+  ipcMain.handle('openleaner:mineru-cloud', async (_event, payload) => {
+    const body = payload && typeof payload === 'object' ? payload : {};
+    /*
+     * 这里**不打印 payload**：里面有 token 与整份文件的字节。
+     * 任何一条日志都可能被用户贴到 issue 里，token 就此泄露。
+     */
+    try {
+      if (body.action === 'submit') return await mineruCloudSubmit(body);
+      if (body.action === 'status') return await mineruCloudStatus(body);
+      if (body.action === 'download') return await mineruCloudDownload(body);
+      return { ok: false, kind: 'unknown-action', message: '未知的云端解析操作' };
+    } catch (err) {
+      // 异常不能穿过 IPC 边界：渲染进程拿到 rejected Promise 只能显示空错误，
+      // 原始栈还会被 Electron 写进自己的日志
+      const raw = err instanceof Error ? err.message : String(err);
+      return {
+        ok: false,
+        kind: 'internal',
+        message: `云端解析内部错误：${redactMineruToken(raw, body.token)}`,
+      };
+    }
+  });
+
+  ipcMain.handle('openleaner:mineru-cloud-figure', async (_event, payload) => {
+    const body = payload && typeof payload === 'object' ? payload : {};
+    try {
+      return readCloudFigure(body);
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      return { ok: false, kind: 'internal', message: `读取插图失败：${raw.slice(0, 160)}` };
+    }
+  });
+}
+
+// --------------------------------------------------------------------------
 // 应用生命周期
 // --------------------------------------------------------------------------
 
@@ -1884,6 +2810,7 @@ if (!gotTheLock) {
     registerOpenExternal();
     registerMineru();
     registerMineruFigureIpc();
+    registerMineruCloud();
     createWindow();
 
     // macOS：点 Dock 图标且没有窗口时重新开一个

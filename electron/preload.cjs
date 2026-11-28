@@ -388,6 +388,61 @@ const openleanerApi = Object.freeze({
       return () => ipcRenderer.removeListener('openleaner:mineru-progress', listener);
     },
   }),
+
+  /**
+   * 云端 MinerU 解析（2026-11-29）。
+   *
+   * ## 为什么与上面的 `mineru` 分开
+   *
+   * 那个是「本机装了一个 Python 程序，主进程去 spawn 它」；这个是
+   * 「把文件传到云端、轮询、再把结果 zip 拉回来解压」。失败模式、
+   * 参数形状、耗时都不同，混进同一个对象会让两边都难懂。
+   *
+   * ## 为什么没有通用 invoke
+   *
+   * 通用 invoke 等于把整个 IPC 面交给页面 —— 任何被注入的脚本都能调
+   * 任意 handler。这里每个方法都固定一个 action，主进程侧再按 action
+   * 分派并校验参数；页面连「请求哪个地址」都决定不了。
+   *
+   * ## 为什么 available 是字面量 true
+   *
+   * 这个对象只有在 preload 注入成功时才存在，浏览器直开时
+   * `window.openleaner` 本身就是 undefined。页面按「对象在不在」判断即可，
+   * 不需要再给一个会骗人的布尔量。
+   *
+   * 参数与返回值都是纯数据：submit 收 ArrayBuffer，download 的
+   * contentList 是 `{name, text}` 数组 —— 渲染进程不需要为 IPC 另做序列化。
+   */
+  mineruCloud: Object.freeze({
+    available: true,
+
+    /**
+     * 申请上传地址并上传原文件。
+     *
+     * 返回值 `{ ok, raw, putStatus }`，raw 是申请接口的响应正文原文 ——
+     * batch_id 由渲染进程从 raw 里解析，主进程不替它解析（一份逻辑只写一次）。
+     */
+    submit: (request) => ipcRenderer.invoke('openleaner:mineru-cloud', { ...request, action: 'submit' }),
+
+    /** 查一次批次状态。返回 `{ ok, httpStatus, raw }`，raw 由渲染进程解析 */
+    status: (request) => ipcRenderer.invoke('openleaner:mineru-cloud', { ...request, action: 'status' }),
+
+    /**
+     * 下载结果 zip、解压，返回正文与插图清单。
+     *
+     * 为什么不在渲染进程下载：200MB 的 zip 进了渲染进程内存，页面会直接崩；
+     * 而且解压需要 fs。
+     */
+    download: (request) => ipcRenderer.invoke('openleaner:mineru-cloud', { ...request, action: 'download' }),
+
+    /**
+     * 按「解析目录 + 相对文件名」取一张插图，返回 data URI。
+     *
+     * 渲染进程没有 fs 权限，file:// 读 userData 又会被 CSP 拦，
+     * data URI 是唯一不需要放宽边界的方式。
+     */
+    readFigure: (dir, name) => ipcRenderer.invoke('openleaner:mineru-cloud-figure', { dir, name }),
+  }),
 });
 
 // contextIsolation 打开时用 contextBridge；这里加一道保险，
