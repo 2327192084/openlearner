@@ -119,7 +119,7 @@ export async function startCloudConversion(options: CloudRunOptions): Promise<Cl
   if (!token) {
     throw new MineruCloudError(
       'no-token',
-      '还没有填 MinerU Token。请到「设置 → 解析 → 云端解析」里填一次官方 Token 再来。',
+      '还没有填 MinerU Token。请到「设置 → 文档解析 → 云端解析」里填一次官方 Token 再来。',
     );
   }
 

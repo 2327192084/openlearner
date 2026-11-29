@@ -902,7 +902,7 @@ export function App({
             reason: !mineruCloudBridge?.available
               ? (mineruCloudBridge?.unavailableReason ??
                 '云端解析要在桌面版里用 —— 浏览器直开没有上传通道。')
-              : '还没填 MinerU Token。到「设置 → 解析」里填一次（到 mineru.net 免费注册就能领）。',
+              : '还没填 MinerU Token。到「设置 → 文档解析」里填一次（到 mineru.net 免费注册就能领）。',
           }),
       jobs: cloudJobs,
       readToken: readMineruToken,

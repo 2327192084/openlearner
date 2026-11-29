@@ -401,7 +401,7 @@ export function ConvertPanel({
       message: err instanceof Error ? err.message : '云端解析失败',
       hint: isKnown
         ? hintForCloud(err.kind)
-        : '再试一次；如果一直失败，看看「设置 → 解析」里的云端解析配置，或者改用本机 MinerU。',
+        : '再试一次；如果一直失败，看看「设置 → 文档解析」里的云端解析配置，或者改用本机 MinerU。',
       trouble: 'mineru-cloud',
     });
   }, []);
@@ -556,7 +556,7 @@ export function ConvertPanel({
         setPhase({
           kind: 'failed',
           message: cloudReason,
-          hint: '换成本地 MinerU 解析这份资料；或者到「设置 → 解析」里填一次 MinerU Token 再来。',
+          hint: '换成本地 MinerU 解析这份资料；或者到「设置 → 文档解析」里填一次 MinerU Token 再来。',
           trouble: 'mineru-cloud',
         });
         return;
@@ -1383,7 +1383,7 @@ function hintForTrouble(trouble?: string): string {
        * MinerU 云端解析（2026-11-29）。具体原因在 message 里，
        * 这里只在 kind 缺失时兜一句 —— 正常情况下走 hintForCloud。
        */
-      return '换成本地 MinerU 解析这份资料，或者到「设置 → 解析」里检查云端解析配置。';
+      return '换成本地 MinerU 解析这份资料，或者到「设置 → 文档解析」里检查云端解析配置。';
     case 'cloud-ocr':
       /*
        * 云 OCR 的失败（2026-11-16 新增）。
