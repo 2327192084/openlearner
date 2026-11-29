@@ -162,7 +162,7 @@ export function EnginePicker({
             </span>
             <span className="engine-opt__warn">
               文件会上传到 mineru.net（不点这个按钮就不会上传）。按官方价格计费，
-              只支持整本解析、一次最多 600 页 / 200MB。
+              可整本也可只解析选中的几页（补页就用这个），一次最多 600 页 / 200MB。
             </span>
             {mineruCloudDisabledReason ? (
               <span className="engine-opt__why">{mineruCloudDisabledReason}</span>

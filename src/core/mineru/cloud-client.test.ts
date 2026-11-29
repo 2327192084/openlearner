@@ -7,6 +7,7 @@ import {
   buildDataId,
   checkFileSize,
   checkPageCount,
+  checkPageRange,
   describeCloudState,
   getMineruCloudTransport,
   isActiveCloudState,
@@ -16,6 +17,7 @@ import {
   parseSubmitResponse,
   raiseBridgeFailure,
   redactToken,
+  toPageRangesArg,
 } from './cloud-client.ts';
 
 /**
@@ -247,6 +249,103 @@ describe('脱敏与文案', () => {
     expect(isRetryableError('no-token')).toBe(false);
     expect(isRetryableError('too-large')).toBe(false);
     expect(isRetryableError('page-count-mismatch')).toBe(false);
+  });
+});
+
+describe('分片解析的页范围（2026-11-30 用真 Token 核对过 page_ranges）', () => {
+  it('整份（null / undefined）就是 null，不编一个默认范围', () => {
+    expect(checkPageRange(null, 36)).toBeNull();
+    expect(checkPageRange(undefined, 36)).toBeNull();
+  });
+
+  it('合法范围原样返回（含末页边界）', () => {
+    expect(checkPageRange({ from: 5, to: 7 }, 36)).toEqual({ from: 5, to: 7 });
+    expect(checkPageRange({ from: 36, to: 36 }, 36)).toEqual({ from: 36, to: 36 });
+  });
+
+  it('起止写反 / 超出总页数 / 从 0 起 / 小数 都拒，且文案说清是哪一种', () => {
+    const kindOf = (fn: () => unknown): string => {
+      try {
+        fn();
+      } catch (e) {
+        return (e as MineruCloudError).kind;
+      }
+      return 'no-throw';
+    };
+
+    expect(kindOf(() => checkPageRange({ from: 7, to: 5 }, 36))).toBe('invalid-range');
+    expect(() => checkPageRange({ from: 7, to: 5 }, 36)).toThrowError(/写反/);
+    expect(() => checkPageRange({ from: 30, to: 37 }, 36)).toThrowError(/超出了这份 PDF 的 36 页/);
+    expect(kindOf(() => checkPageRange({ from: 0, to: 3 }, 36))).toBe('invalid-range');
+    expect(kindOf(() => checkPageRange({ from: 1.5, to: 3 }, 36))).toBe('invalid-range');
+  });
+
+  it('一次超过 600 页按 too-many-pages 拒（与整份共用同一个上限）', () => {
+    expect(() => checkPageRange({ from: 1, to: 700 }, 900)).toThrowError(/超过云端解析上限 600 页/);
+    try {
+      checkPageRange({ from: 1, to: 700 }, 900);
+    } catch (e) {
+      expect((e as MineruCloudError).kind).toBe('too-many-pages');
+    }
+  });
+
+  it('拼给主进程的参数：单页写 "5"，多页写 "5-7"，整份是 undefined', () => {
+    expect(toPageRangesArg({ from: 5, to: 5 })).toBe('5');
+    expect(toPageRangesArg({ from: 5, to: 7 })).toBe('5-7');
+    expect(toPageRangesArg(null)).toBeUndefined();
+    expect(toPageRangesArg(undefined)).toBeUndefined();
+  });
+
+  it('页数核对可以带上是「哪一侧」的说明（分片时不是原 PDF 页数）', () => {
+    expect(() => assertPageCountMatches(2, 3, '这次提交的页范围页数')).toThrowError(
+      /MinerU 返回页数（2）与这次提交的页范围页数（3）不一致/,
+    );
+  });
+});
+
+describe('Token 过期（2026-11-30 实测：HTTP 401 + msgCode A0211）', () => {
+  const EXPIRED_BODY =
+    '{"traceId":"82ebc534cdcc","msgCode":"A0211","msg":"user token expired","data":null,"success":false,"total":0}';
+
+  it('桥回 401 时翻成 token-expired，而不是笼统的 http 错误', () => {
+    try {
+      raiseBridgeFailure(
+        { ok: false, kind: 'http-error', message: '云端返回 HTTP 401', httpStatus: 401, raw: EXPIRED_BODY },
+        'SECRET-tok-abc123',
+      );
+      throw new Error('应当抛错');
+    } catch (e) {
+      const err = e as MineruCloudError;
+      expect(err.kind).toBe('token-expired');
+      expect(err.message).toContain('设置');
+      /* 提示文案里本来就写着 token expired，所以这里只验密文本身没漏 */
+      expect(err.message).not.toContain('SECRET-tok-abc123');
+    }
+  });
+
+  it('HTTP 401 但正文没写原因也认（只看状态码）', () => {
+    try {
+      raiseBridgeFailure({ ok: false, kind: 'http-error', message: '云端返回 HTTP 401', httpStatus: 401, raw: '' }, '');
+    } catch (e) {
+      expect((e as MineruCloudError).kind).toBe('token-expired');
+    }
+  });
+
+  it('HTTP 200 + success:false + A0211 也认（上游把错误放在正文里）', () => {
+    expect(() => parseStatusResponse(EXPIRED_BODY, { token: '' })).toThrowError(/Token 失效/);
+    try {
+      parseStatusResponse(EXPIRED_BODY, { token: '' });
+    } catch (e) {
+      expect((e as MineruCloudError).kind).toBe('token-expired');
+    }
+  });
+
+  it('桥回 500 时不误判成 Token 过期（那是真能重试的）', () => {
+    try {
+      raiseBridgeFailure({ ok: false, kind: 'http-error', message: '云端返回 HTTP 500', httpStatus: 500, raw: 'oops' }, '');
+    } catch (e) {
+      expect((e as MineruCloudError).kind).toBe('http-error');
+    }
   });
 });
 

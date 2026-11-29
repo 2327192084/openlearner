@@ -423,3 +423,61 @@ describe('parseCloudJobRecord 容错', () => {
     expect(parseCloudJobRecord('{oops')).toBeNull();
   });
 });
+
+/**
+ * 分片解析的作业记录（2026-11-30）。
+ *
+ * 为什么要在记录里存页范围：恢复轮询时调用方只有 sourceId，
+ * 拿不到「用户当初选的是 5-7 页」。而云端返回的 `page_idx` 是段内相对
+ * 页号，没有 `from` 就没法加偏移 —— 正文会整批写错页。
+ */
+describe('分片作业记录：范围要落盘、读得回、文案带范围', () => {
+  it('beginJob 存下范围，get 读回来还是同一个', async () => {
+    const service = new CloudJobService(new MemoryStorage());
+    const res = await service.beginJob('s1', { batchId: 'b1', pages: 3, range: { from: 5, to: 7 } });
+    expect(res.ok).toBe(true);
+    expect(res.ok && res.job.range).toEqual({ from: 5, to: 7 });
+    expect(res.ok && res.job.pages).toBe(3);
+
+    const back = await service.get('s1');
+    expect(back?.range).toEqual({ from: 5, to: 7 });
+  });
+
+  it('整份解析不写 range（不是 {from:1,to:N}）', async () => {
+    const service = new CloudJobService(new MemoryStorage());
+    const res = await service.beginJob('s1', { batchId: 'b1', pages: 12 });
+    expect(res.ok && res.job.range).toBeUndefined();
+    expect(await service.get('s1')).not.toHaveProperty('range');
+  });
+
+  it('坏范围（from>to / 0 / 小数）当没有，不让它把偏移算歪', async () => {
+    const service = new CloudJobService(new MemoryStorage());
+    const res = await service.beginJob('s1', { batchId: 'b1', pages: 3, range: { from: 7, to: 5 } });
+    expect(res.ok && res.job.range).toBeUndefined();
+  });
+
+  it('describeJob 带上是第几页到第几页', async () => {
+    const service = new CloudJobService(new MemoryStorage());
+    expectOk(await service.beginJob('s1', { batchId: 'b1', pages: 3, range: { from: 5, to: 7 } }));
+    const running = await service.applyStatus('s1', { state: 'running', extracted: 1, total: 3 });
+    expect(describeJob(running!)).toContain('第 5-7 页');
+    expect(describeJob(running!)).toContain('1/3');
+  });
+
+  it('记录里带了范围，parseCloudJobRecord 读得出来；范围坏了就丢掉不报错', () => {
+    const rec = (range: unknown) =>
+      JSON.stringify({
+        batchId: 'b9',
+        pages: 3,
+        state: 'running',
+        error: null,
+        ingested: false,
+        createdAt: 10,
+        updatedAt: 11,
+        range,
+      });
+    expect(parseCloudJobRecord(rec({ from: 5, to: 7 }))?.range).toEqual({ from: 5, to: 7 });
+    expect(parseCloudJobRecord(rec({ from: 7, to: 5 }))?.range).toBeUndefined();
+    expect(parseCloudJobRecord(rec('5-7'))?.range).toBeUndefined();
+  });
+});

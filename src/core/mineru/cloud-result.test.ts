@@ -225,3 +225,70 @@ describe('插图块：定位符与命名（P-C3 的入口）', () => {
     expect(cloudDocId('')).toMatch(/^[0-9a-f]{7,8}$/);
   });
 });
+
+/**
+ * 分片解析（2026-11-30 实测发现的关键事实）。
+ *
+ * 对 `page_ranges:"5-7"` 提交时，云端返回的 `page_idx` 是**相对这一段**
+ * 的 0 基编号（0/1/2），不是原 PDF 的绝对页号（4/5/6）。不加偏移直接
+ * 写回，正文会串到第 1-3 页上去 —— 而且因为页数对得上，1:1 核对拦不住。
+ */
+describe('分片解析：page_idx 是段内相对页号，必须加偏移', () => {
+  const SEGMENT = json([
+    { type: 'text', text: '第五章 特征值估计', text_level: 2, page_idx: 0, bbox: [80, 60, 400, 90] },
+    { type: 'image', image_caption: ['图 5-1 特征值分布'], img_path: 'images/a.jpg', page_idx: 0, bbox: [80, 100, 400, 200] },
+    { type: 'text', text: '第六章 二次型', text_level: 2, page_idx: 1, bbox: [80, 60, 400, 90] },
+    { type: 'text', text: '第七章 线性变换', text_level: 2, page_idx: 2, bbox: [80, 60, 400, 90] },
+  ]);
+
+  it('★ 5-7 那段写回后是第 5/6/7 页，不是第 1/2/3 页', () => {
+    const c = buildCloudResult({
+      contentList: SEGMENT,
+      expectedPages: 3,
+      sourceId: 's1',
+      pageOffset: 4,
+    });
+
+    /* 总页数按「偏移 + 段长」= 7，所以前面 1-4 页是补位空页 */
+    expect(c.result.pageCount).toBe(7);
+    expect(c.result.pages).toHaveLength(7);
+    const withText = c.result.pages.filter((p) => p.text.trim() !== '');
+    expect(withText.map((p) => p.page)).toEqual([5, 6, 7]);
+    expect(withText[0]!.text).toContain('第五章');
+    expect(withText[1]!.text).toContain('第六章');
+    expect(withText[2]!.text).toContain('第七章');
+  });
+
+  it('插图的 locator 也按绝对页号算（否则插图会贴到别的页）', () => {
+    const c = buildCloudResult({ contentList: SEGMENT, expectedPages: 3, sourceId: 's1', pageOffset: 4 });
+    expect(c.figures).toHaveLength(1);
+    expect(parseLocator(c.figures[0]!.locator)?.page).toBe(5);
+    expect(c.figures[0]!.page).toBe(5);
+  });
+
+  it('Markdown 里的页标记写的是绝对页号（parseMarkdown 靠它认页）', () => {
+    const draft = toCloudMarkdown(parseContentList(SEGMENT), { sourceId: 's1', expectedPages: 3, pageOffset: 4 });
+    const md = draft.markdown;
+    expect(md).toContain('<!-- page 5 of 7 -->');
+    expect(md).toContain('<!-- page 6 of 7 -->');
+    expect(md).toContain('<!-- page 7 of 7 -->');
+    expect(md).not.toContain('<!-- page 1 of 7 -->');
+  });
+
+  it('页数核对拿「偏移 + 段长」当基准：云端少给一页仍然整批拒', () => {
+    const short = json([
+      { type: 'text', text: '只有两页。', page_idx: 0 },
+      { type: 'text', text: '第二页。', page_idx: 1 },
+    ]);
+    expect(() => buildCloudResult({ contentList: short, expectedPages: 3, sourceId: 's1', pageOffset: 4 })).toThrowError(
+      /页数/,
+    );
+  });
+
+  it('offset 传 0 / 负数 / 小数一律当整份（不悄悄挪页）', () => {
+    for (const pageOffset of [0, -1, 2.5]) {
+      const c = buildCloudResult({ contentList: SEGMENT, expectedPages: 3, sourceId: 's1', pageOffset });
+      expect(c.result.pages[0]!.page).toBe(1);
+    }
+  });
+});

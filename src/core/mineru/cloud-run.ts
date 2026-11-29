@@ -39,6 +39,8 @@ import {
   parseSubmitResponse,
   raiseBridgeFailure,
   redactToken,
+  checkPageRange,
+  toPageRangesArg,
   type MineruCloudState,
   type MineruCloudTransport,
 } from './cloud-client.ts';
@@ -70,6 +72,13 @@ export interface CloudRunOptions {
   /** MinerU 官方 Token（存在 secrets 分区，见 MineruSetupPanel） */
   token: string;
   jobs: CloudJobService;
+  /**
+   * 只解析这一段（1 基，含两端）。不传 = 整份解析。
+   *
+   * 两条路都走同一个云端 API，差的是请求里的 `page_ranges` 与回来后
+   * 页号的换算（`page_idx` 是相对本段的编号，见 cloud-result 的说明）。
+   */
+  range?: { from: number; to: number } | null;
   /** 测试注入；生产走 `getMineruCloudTransport()` */
   transport?: MineruCloudTransport;
   onProgress?: (p: CloudRunProgress) => void;
@@ -123,7 +132,19 @@ export async function startCloudConversion(options: CloudRunOptions): Promise<Cl
   }
 
   /* 铁律①：页数是页数核对的基准，拿不到就不许提交 */
-  const expectedPages = checkPageCount(source.pageCount);
+  const totalPages = checkPageCount(source.pageCount);
+
+  /*
+   * 分片解析（2026-11-30 实测支持）：`page_ranges` 由云端裁，本机不拆 PDF。
+   * 校验放在**发请求之前** —— 页范围拼错会白花一次额度，回来才报「页数对不上」。
+   */
+  const range = checkPageRange(options.range, totalPages);
+  /** 这次提交要覆盖几页：铁律①的 1:1 核对基准（分片时是段长，不是原 PDF 页数） */
+  const expectedPages = range ? range.to - range.from + 1 : totalPages;
+  /*
+   * 偏移（`from-1`）这里不用：它跟着作业记录走（`job.range`），
+   * 在 downloadAndWrite 里才取 —— 因为重启收尾时只有记录、没有 options.range。
+   */
 
   /*
    * 铁律②：同一份资料只允许一个没走完的任务。
@@ -148,7 +169,9 @@ export async function startCloudConversion(options: CloudRunOptions): Promise<Cl
 
   options.onProgress?.({
     phase: 'submitting',
-    message: '正在把文件上传到 MinerU…（上传完就不再占用本机，可以关掉页面）',
+    message: range
+      ? `正在把第 ${range.from}-${range.to} 页上传到 MinerU…（上传完就不再占用本机，可以关掉页面）`
+      : '正在把文件上传到 MinerU…（上传完就不再占用本机，可以关掉页面）',
   });
 
   const dataId = buildDataId(source.id);
@@ -159,12 +182,18 @@ export async function startCloudConversion(options: CloudRunOptions): Promise<Cl
     filename,
     dataId,
     token,
+    /* 整份解析时这里是 undefined：主进程据此**不带** page_ranges 这个键 */
+    pageRanges: toPageRangesArg(range),
   });
   if (!submitted.ok) raiseBridgeFailure(submitted, token);
 
   const { batchId } = parseSubmitResponse(submitted.raw, token);
 
-  const begun = await jobs.beginJob(source.id, { batchId, pages: expectedPages });
+  const begun = await jobs.beginJob(source.id, {
+    batchId,
+    pages: expectedPages,
+    ...(range ? { range } : {}),
+  });
   if (!begun.ok) {
     /*
      * 几分钟内被别的窗口抢先了：批次已经建出来，但这份资料只能有一个任务。
@@ -277,9 +306,11 @@ async function finishJob(options: CloudRunOptions & { token: string }, initial: 
     });
     if (applied) job = applied;
 
+    const stateText = describeCloudState(parsed.state, { extracted: parsed.extracted, total: parsed.total });
     options.onProgress?.({
       phase: 'polling',
-      message: describeCloudState(parsed.state, { extracted: parsed.extracted, total: parsed.total }),
+      /* 分片任务带页范围，否则界面上一句「云端解析中 1/3 页」说不清在解析什么 */
+      message: job.range ? `第 ${job.range.from}-${job.range.to} 页 · ${stateText}` : stateText,
       state: parsed.state,
       ...(parsed.extracted !== undefined ? { extracted: parsed.extracted } : {}),
       ...(parsed.total !== undefined ? { total: parsed.total } : {}),
@@ -340,11 +371,18 @@ async function downloadAndWrite(
   let built;
   try {
     const entry = pickContentListEntry(downloaded.contentList);
+    /*
+     * 分片解析的偏移只从**作业记录**取，不从 options.range 取：
+     * 重启后调用方手里没有 range（界面只知道「这份资料有个任务」），
+     * 记录里有，所以以记录为准，两者不一致时记录是真相。
+     */
+    const pageOffset = job.range ? job.range.from - 1 : 0;
     built = buildCloudResult({
       contentList: entry.text,
       contentListName: entry.name,
       expectedPages: job.pages || source.pageCount || 0,
       sourceId: source.id,
+      ...(pageOffset > 0 ? { pageOffset } : {}),
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : '解析结果转换失败。';

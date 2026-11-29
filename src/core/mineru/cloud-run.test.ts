@@ -642,3 +642,110 @@ describe('从 data URI 量尺寸（阅读器占位要用）', () => {
     expect(measureDataUri(`data:image/jpeg;base64,${b64}`)).toMatchObject({ width: 0, height: 0 });
   });
 });
+
+/**
+ * 分片解析（2026-11-30）。
+ *
+ * 用户原话：「未解析完全的文件解析不了，把分片解析的功能一起做进去吧」。
+ * 这里验的是一条**端到端**的口径链：
+ *   1. 界面给的页范围 → submit 的 `pageRanges`（主进程再拼成 `page_ranges`）
+ *   2. 页范围 → 作业记录里的 `range`（重启后靠它算偏移）
+ *   3. 云端返回的段内 `page_idx` + 偏移 → 写回**第 5-7 页**，其它页原样不动
+ * 任何一环断掉，正文就会整批写错页 —— 而且页数对得上，1:1 核对拦不住。
+ */
+describe('分片解析：页范围一路传到写回，且只覆盖选中的页', () => {
+  /** 50 页教材（有文字层 —— 「没解析完」的典型形态） */
+  async function bookSource() {
+    return sources.importBuffer('教材.pdf', fixture('large-50p.pdf'));
+  }
+
+  it('★ 选 5-7 页：submit 带 pageRanges、作业记 range、只覆盖第 5/6/7 页', async () => {
+    const source = await bookSource();
+    expect(source.pageCount).toBe(50);
+
+    const before = new Map((await sources.getSegments(source.id)).map((s) => [s.page, s.text]));
+    const { transport, calls } = makeTransport();
+    const phases: CloudRunPhase[] = [];
+
+    const outcome = await startCloudConversion(
+      baseOptions(source, transport, {
+        range: { from: 5, to: 7 },
+        onProgress: (p) => {
+          if (phases[phases.length - 1] !== p.phase) phases.push(p.phase);
+        },
+      }),
+    );
+
+    /* ① 上传时就告诉云端只解析这一段 */
+    const submit = calls.find((c) => c.method === 'submit');
+    expect(submit?.input.pageRanges).toBe('5-7');
+    /* 提交的仍然是整份原件字节（不拆文件） */
+    expect((submit?.input.bytes as ArrayBuffer).byteLength).toBeGreaterThan(1000);
+
+    /* ② 作业记录里存下范围，恢复时才知道偏移 */
+    const job = await jobs.get(source.id);
+    expect(job?.range).toEqual({ from: 5, to: 7 });
+    expect(job?.pages).toBe(3);
+    expect(job?.ingested).toBe(true);
+
+    /* ③ 云端给的是段内 0..2，写回必须是绝对页 5/6/7 */
+    const after = new Map((await sources.getSegments(source.id)).map((s) => [s.page, s.text]));
+    expect(after.get(5)).toContain('数据结构绪论');
+    expect(after.get(6)).toContain('线性表');
+    expect(after.get(7)).toContain('栈与队列');
+
+    /* 段外的页一个都没被改（分片是补齐，不是重写整本） */
+    expect(after.get(1)).toBe(before.get(1));
+    expect(after.get(4)).toBe(before.get(4));
+    expect(after.get(8)).toBe(before.get(8));
+
+    expect(outcome.report.tier).toBe('cloud');
+    /*
+     * 报告里的 pageCount 是「这次写回覆盖到的最后一页」= 7，不是原 PDF 的 50。
+     * 这是既有 merge 口径（报告描述这一次解析，不是整本书），别改成 50。
+     */
+    expect(outcome.report.pageCount).toBe(7);
+    expect(phases).toEqual(['submitting', 'polling', 'downloading', 'writing', 'done']);
+  });
+
+  it('整份解析不给 pageRanges（undefined，不是空串）', async () => {
+    const source = await scannedSource();
+    const { transport, calls } = makeTransport();
+    await startCloudConversion(baseOptions(source, transport));
+
+    const submit = calls.find((c) => c.method === 'submit');
+    expect(submit?.input.pageRanges).toBeUndefined();
+    expect(await jobs.get(source.id)).not.toHaveProperty('range');
+  });
+
+  it('页范围超出总页数：当场拒绝，一个请求都不发', async () => {
+    const source = await bookSource();
+    const { transport, calls } = makeTransport();
+
+    await expect(
+      startCloudConversion(baseOptions(source, transport, { range: { from: 49, to: 60 } })),
+    ).rejects.toThrowError(/超出了这份 PDF 的 50 页/);
+    expect(calls).toHaveLength(0);
+    expect(await jobs.get(source.id)).toBeNull();
+  });
+
+  it('恢复轮询时偏移从作业记录里取（调用方手里没有 range 也能写对页）', async () => {
+    const source = await bookSource();
+    /* 模拟「上次跑到一半关了应用」：记录在，正文还没落库 */
+    await jobs.beginJob(source.id, { batchId: 'b0000001-1111-2222-3333-444455556666', pages: 3, range: { from: 5, to: 7 } });
+    await jobs.applyStatus(source.id, { state: 'running', extracted: 2, total: 3 });
+
+    const { transport, calls } = makeTransport();
+    const outcome = await resumeCloudConversion(baseOptions(source, transport));
+
+    expect(outcome).not.toBeNull();
+    /* 恢复不该再上传一次（那会重复扣页） */
+    expect(calls.filter((c) => c.method === 'submit')).toHaveLength(0);
+
+    const after = new Map((await sources.getSegments(source.id)).map((s) => [s.page, s.text]));
+    expect(after.get(5)).toContain('数据结构绪论');
+    expect(after.get(7)).toContain('栈与队列');
+    /* 云端第 3 页那句只可能出现在 7 页，不可能跑到第 1 页去 */
+    expect(after.get(1)).not.toContain('栈与队列都是受限的线性表');
+  });
+});

@@ -54,6 +54,14 @@ export interface MineruCloudJob {
   /** 云端已处理页数（extract_progress.extracted_pages），拿不到就不写 */
   extracted?: number;
   total?: number;
+  /**
+   * 分片解析时提交的页范围（1 基，含两端）；整份解析**没有**这个字段。
+   *
+   * 为什么要存：恢复（重启后续跑）时只剩这条记录，`pages` 是「这次要覆盖
+   * 几页」，但要算出结果该落到第几页，必须知道从哪一页开始 —— 也就是
+   * `from - 1` 这个偏移。没有它，重启后的分片结果会被当成从第 1 页开始。
+   */
+  range?: { from: number; to: number };
   /** 失败原因（已脱敏），成功时为 null */
   error: string | null;
   /** 结果是否已落库；done 且 ingested=true 不再轮询 */
@@ -76,7 +84,10 @@ export type BeginCloudJobResult =
 /** beginJob 的入参：批号与预期页数。 */
 export interface BeginCloudJobInput {
   batchId: string;
+  /** 这次提交覆盖的页数：整份 = 原 PDF 页数；分片 = to-from+1 */
   pages: number;
+  /** 分片解析的页范围；整份不传 */
+  range?: { from: number; to: number };
 }
 
 /** 一次进度查询要写回的东西。缺的字段保留旧值，不覆盖。 */
@@ -116,6 +127,22 @@ function sanitizeError(raw: string | null | undefined): string | null {
 
 function readCount(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/**
+ * 读页范围。
+ *
+ * 只认「两端都是 ≥1 的整数、且 to ≥ from」；其它形状一律当没有 ——
+ * 返回 null 的语义是「按整份解析处理」，调用方据此用偏移 0 兜底。
+ */
+function readRange(value: unknown): { from: number; to: number } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const rec = value as Record<string, unknown>;
+  const from = readCount(rec.from);
+  const to = readCount(rec.to);
+  if (from === undefined || to === undefined) return null;
+  if (from < 1 || to < from) return null;
+  return { from, to };
 }
 
 /**
@@ -173,8 +200,10 @@ export function shouldPoll(job: MineruCloudJob): boolean {
 export function describeJob(job: MineruCloudJob): string {
   if (job.state === 'done' && job.ingested) return '云端解析完成，已写入本地';
   const base = describeCloudState(job.state, { extracted: job.extracted, total: job.total });
-  if (job.state === 'failed' && job.error) return `${base}：${job.error}`;
-  return base;
+  /* 分片解析要带上页范围：用户同时可能有整份与分片两种任务，不带范围分不清 */
+  const scoped = job.range ? `第 ${job.range.from}-${job.range.to} 页 · ${base}` : base;
+  if (job.state === 'failed' && job.error) return `${scoped}：${job.error}`;
+  return scoped;
 }
 
 /**
@@ -210,6 +239,8 @@ export function parseCloudJobRecord(raw: unknown): MineruCloudJob | null {
   const extracted = readCount(rec.extracted);
   const total = readCount(rec.total);
   const error = typeof rec.error === 'string' && rec.error.trim() ? rec.error.trim() : null;
+  /* 页范围也要容错：坏形状就当整份解析（offset=0），宁可页号可能偏也不要丢整条作业 */
+  const range = readRange(rec.range);
 
   return {
     batchId,
@@ -217,6 +248,7 @@ export function parseCloudJobRecord(raw: unknown): MineruCloudJob | null {
     pages,
     ...(extracted !== undefined ? { extracted } : {}),
     ...(total !== undefined ? { total } : {}),
+    ...(range ? { range } : {}),
     error,
     /*
      * 缺失 ingested 时按「未落库」处理：宁可多重开一次下载，
@@ -330,6 +362,7 @@ export class CloudJobService {
     }
 
     const ts = this.now();
+    const range = readRange(input.range);
     const job: MineruCloudJob = {
       batchId,
       state: 'pending',
@@ -338,6 +371,7 @@ export class CloudJobService {
        * 非负整数 —— 存进 NaN 会让读取端判定记录损坏，作业直接「消失」。
        */
       pages: Number.isFinite(input.pages) && input.pages > 0 ? Math.floor(input.pages) : 0,
+      ...(range ? { range } : {}),
       error: null,
       ingested: false,
       createdAt: ts,

@@ -142,8 +142,13 @@ const FUNCTION_NAMES = [
  * `app` 传 undefined 是有意的：download / readFigure 只有在**没有**注入
  * rootDir 时才会碰 app.getPath，而验收脚本永远注入 rootDir，所以那条分支
  * 不会执行。这样脚本不需要启动 Electron 也能跑真实解压。
+ *
+ * `fetch` 可注入：判据八要看「真正发出去的请求体」，靠桩函数记录调用；
+ * 不注入时用全局 fetch，与线上同一条路径。
+ *
+ * @param {{ fetch?: typeof fetch }} [overrides]
  */
-function loadModule() {
+function loadModule(overrides = {}) {
   const code = [
     ...CONST_NAMES.map(extractConst),
     ...FUNCTION_NAMES.map(extractFunction),
@@ -161,10 +166,55 @@ function loadModule() {
     'Transform',
     'Readable',
     'app',
+    'fetch',
     code,
   );
-  factory(mod, mod.exports, fs, path, zlib, pipeline, Transform, Readable, undefined);
+  factory(
+    mod,
+    mod.exports,
+    fs,
+    path,
+    zlib,
+    pipeline,
+    Transform,
+    Readable,
+    undefined,
+    overrides.fetch ?? globalThis.fetch,
+  );
   return mod.exports;
+}
+
+/**
+ * 记录调用并返回固定响应的 fetch 桩。
+ *
+ * 为什么要桩而不用真网络：判据断言的是「请求体里有没有 page_ranges 这个键」，
+ * 真发出去只能看到云端接受或拒绝，看不到键在不在；而非法值那几条要证明
+ * 「一个请求都没发」，这只能靠计数。桩回一个白名单内的预签名地址，让流程
+ * 一路走到 PUT，于是「合法值时确实只发了 POST + PUT 两条请求」也能一起断言。
+ */
+const STUB_PUT_URL = 'https://mineru.oss-cn-shanghai.aliyuncs.com/obj/stub.pdf?Signature=stub';
+
+function makeFetchStub() {
+  const calls = [];
+  const stub = async (url, init) => {
+    const call = { url: String(url), init: init || {} };
+    calls.push(call);
+
+    if (call.url.includes('/file-urls/batch')) {
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          msg: 'ok',
+          trace_id: 'stub-trace',
+          data: { batch_id: 'stub-batch-id', file_urls: [STUB_PUT_URL] },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+
+    return new Response('', { status: 200 });
+  };
+  return { stub, calls };
 }
 
 // --------------------------------------------------------------------------
@@ -658,6 +708,148 @@ function verifyPreloadBridgeShape() {
   );
 }
 
+/**
+ * 判据八：分片解析的 page_ranges 要原样进请求体，且不许「带个空串冒充没给」。
+ *
+ * 背景（2026-11-30 真 Token 实测）：云端接受 `files[0].page_ranges`，
+ * 解析完的 `page_idx` 是**相对本段**的 0..n-1；而不带这个键就是「解析整篇」。
+ * 两种语义必须分得开 —— 发一个 `page_ranges: ""` 会被云端当坏输入，
+ * 这个错在主进程里看不见，只会表现成「提交被拒、也没有说明」。
+ */
+async function verifyPageRanges() {
+  log('\n=== 判据八：分片解析的 page_ranges（透传 / 不带 / 早退） ===');
+
+  const base = {
+    bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31]),
+    filename: 'a.pdf',
+    dataId: 'abcdefgh1234',
+    token: 'tok-for-verify',
+  };
+
+  /** 跑一次 submit，把发出去的 POST 请求体捞出来 */
+  const submitOnce = async (extra) => {
+    const { stub, calls } = makeFetchStub();
+    const api = loadModule({ fetch: stub });
+    const result = await api.mineruCloudSubmit({ ...base, ...extra });
+
+    const post = calls.find((call) => call.url.includes('/file-urls/batch'));
+    let payload = null;
+    if (post) {
+      try {
+        payload = JSON.parse(post.init.body);
+      } catch {
+        payload = null;
+      }
+    }
+    const entry = payload && Array.isArray(payload.files) ? payload.files[0] : null;
+    return { result, calls, payload, entry };
+  };
+
+  const hasRangeKey = (entry) =>
+    Boolean(entry) && Object.prototype.hasOwnProperty.call(entry, 'page_ranges');
+
+  // ---- 给了范围：键必须在，值原样 ----
+  const single = await submitOnce({ pageRanges: '5-7' });
+  record(
+    single.result.ok === true && single.entry && single.entry.page_ranges === '5-7',
+    '给了 "5-7" → 请求体 files[0].page_ranges === "5-7"',
+    single.entry ? `实际 ${format(single.entry.page_ranges)}` : `没有 POST（${single.result.kind}）`,
+  );
+
+  const multi = await submitOnce({ pageRanges: '1-2,5' });
+  record(
+    multi.result.ok === true && multi.entry && multi.entry.page_ranges === '1-2,5',
+    '多段 "1-2,5" 原样透传（不替渲染侧规范化）',
+    multi.entry ? `实际 ${format(multi.entry.page_ranges)}` : `没有 POST（${multi.result.kind}）`,
+  );
+
+  const pageOnly = await submitOnce({ pageRanges: '3' });
+  record(
+    pageOnly.result.ok === true && pageOnly.entry && pageOnly.entry.page_ranges === '3',
+    '单页 "3" 能通过（不带连字符也合法）',
+    pageOnly.entry ? `实际 ${format(pageOnly.entry.page_ranges)}` : `没有 POST（${pageOnly.result.kind}）`,
+  );
+
+  const padded = await submitOnce({ pageRanges: '  5-7  ' });
+  record(
+    padded.entry && padded.entry.page_ranges === '5-7',
+    '两端空白被裁掉（渲染侧从输入框取值容易带空格）',
+    padded.entry ? `实际 ${format(padded.entry.page_ranges)}` : '没有 POST',
+  );
+
+  // ---- 请求体其余形状不能被这次改动带跑偏 ----
+  record(
+    single.payload &&
+      Array.isArray(single.payload.files) &&
+      single.payload.files.length === 1 &&
+      single.entry.name === 'a.pdf' &&
+      single.entry.data_id === 'abcdefgh1234' &&
+      single.entry.is_ocr === true &&
+      single.payload.model_version === 'vlm' &&
+      single.payload.language === 'ch',
+    '带 page_ranges 时请求体其余字段不变（name/data_id/is_ocr/model_version/language）',
+    single.payload ? format(single.payload) : '没有请求体',
+  );
+
+  record(
+    single.calls.length === 2 && single.calls[1].url === STUB_PUT_URL,
+    '合法范围时只发 POST + PUT 两条请求',
+    `实际 ${single.calls.length} 条：${single.calls.map((call) => call.init.method || '?').join(', ')}`,
+  );
+
+  const putHeaders = single.calls[1] ? single.calls[1].init.headers : null;
+  record(
+    !putHeaders || !Object.prototype.hasOwnProperty.call(putHeaders, 'Content-Type'),
+    'PUT 仍然不带 Content-Type（带了 OSS 会 403）',
+    putHeaders ? format(putHeaders) : '没有头',
+  );
+
+  // ---- 没给：键不能出现（undefined / null 显式给也算没给） ----
+  const omitted = await submitOnce({});
+  record(
+    omitted.result.ok === true && !hasRangeKey(omitted.entry),
+    '没给 pageRanges → 请求体里没有 page_ranges 这个键（整篇解析）',
+    omitted.entry ? format(omitted.entry) : `没有 POST（${omitted.result.kind}）`,
+  );
+
+  const explicitUndefined = await submitOnce({ pageRanges: undefined });
+  record(
+    explicitUndefined.result.ok === true && !hasRangeKey(explicitUndefined.entry),
+    '只传了 key、值是 undefined → 也不许带这个键',
+    explicitUndefined.entry ? format(explicitUndefined.entry) : '没有 POST',
+  );
+
+  const explicitNull = await submitOnce({ pageRanges: null });
+  record(
+    explicitNull.result.ok === true && !hasRangeKey(explicitNull.entry),
+    '传 null → 当作没给，不带这个键',
+    explicitNull.entry ? format(explicitNull.entry) : '没有 POST',
+  );
+
+  // ---- 不合法：一个请求都不能发出去 ----
+  const rejects = [
+    ['"5-"（缺结束页）', '5-'],
+    ['"abc"', 'abc'],
+    ['空串 ""（不能当成"没给"）', ''],
+    ['超长（201 个字符）', '1'.repeat(201)],
+    ['非字符串（数字 5）', 5],
+    ['开头的逗号 ",5"', ',5'],
+    ['结尾的逗号 "5,"', '5,'],
+    ['只有逗号 ","', ','],
+    ['空格 " "', ' '],
+  ];
+
+  for (const [name, value] of rejects) {
+    const attempt = await submitOnce({ pageRanges: value });
+    record(
+      attempt.result && attempt.result.ok === false && attempt.result.kind === 'invalid-request'
+        && attempt.calls.length === 0,
+      `非法值 ${name} → invalid-request 且一个请求都不发`,
+      `实际 kind=${attempt.result && attempt.result.kind}，请求 ${attempt.calls.length} 条`,
+    );
+  }
+}
+
 async function main() {
   log('=== 云端 MinerU 通道验收（源码抽取执行） ===');
 
@@ -679,6 +871,7 @@ async function main() {
     await verifyParamGuards(api);
     verifyFigureChannel(api, sandbox);
     verifyPreloadBridgeShape();
+    await verifyPageRanges();
 
     if (process.argv.includes('--live')) {
       await runLive(api);

@@ -203,13 +203,27 @@ interface Draft {
  * 分页标记写成 `<!-- page N of M -->`，M 用**预期页数**（原 PDF 页数），
  * 这样即便云端漏了某页，`parseMarkdown` 也会补空页占位、页码不错位，
  * 而不会「少一页、后面全部前移」。
+ *
+ * ## 分片解析的页码映射（2026-11-30 实测）
+ *
+ * 传 `page_ranges:"5-7"` 时云端**只返回这 3 页**，而且 `page_idx` 是
+ * `{0,1,2}` —— **相对本段的 0 基编号，不是原 PDF 的绝对页号**。
+ * 直接拿它当页号会把第 5 页的内容写成第 1 页，知识点锚点整批错位。
+ * 所以这里加 `pageOffset`（= from-1）把编号平移回绝对页号；
+ * 标记的 M 也写成 `pageOffset + expectedPages`（= to），与本地
+ * 分片解析的 `<!-- page 5 of 7 -->` 同一个口径，合并写回时
+ * 段外的页是补位空页，会被跳过、不覆盖已有正文。
  */
 export function toCloudMarkdown(
   blocks: readonly CloudContentBlock[],
-  options: { sourceId: string; expectedPages: number },
+  options: { sourceId: string; expectedPages: number; pageOffset?: number },
 ): Draft {
   const doc = cloudDocId(options.sourceId);
   const total = options.expectedPages;
+  /* 本段第一页在原 PDF 里的绝对页号 - 1；整份解析时是 0 */
+  const offset = Number.isInteger(options.pageOffset) && (options.pageOffset ?? 0) > 0 ? (options.pageOffset as number) : 0;
+  /* 标记里的总页数：整份 = 原 PDF 页数；分片 = 本段结束页的绝对页号 */
+  const markTotal = offset + total;
 
   // 先按页分组（保持块顺序：云端给的顺序就是阅读顺序）
   const byPage = new Map<number, CloudContentBlock[]>();
@@ -239,7 +253,9 @@ export function toCloudMarkdown(
     if (idx >= total) continue;
     const pageBlocks = byPage.get(idx) ?? [];
     if (pageBlocks.length === 0) continue;
-    lines.push(`<!-- page ${idx + 1} of ${total} -->`);
+    /* 绝对页号 = 段内 0 基编号 + 偏移 + 1（整份解析时偏移为 0，与旧行为一致） */
+    const page = offset + idx + 1;
+    lines.push(`<!-- page ${page} of ${markTotal} -->`);
     let blockNo = 0;
     for (const b of pageBlocks) {
       blockNo += 1;
@@ -250,8 +266,8 @@ export function toCloudMarkdown(
       // 插图/表格/公式：有 img_path 才有图可存；否则退回文字（不丢内容）
       if (b.img_path && BLOCK_LABEL[type]) {
         const kind = (type === 'image' ? 'image' : type === 'table' ? 'table' : type === 'chart' ? 'chart' : 'formula') as FigureKind;
-        const locator = formatLocator({ doc, tier: CLOUD_TIER, page: idx + 1, block: blockNo });
-        figures.push({ locator, name: b.img_path, page: idx + 1, kind });
+        const locator = formatLocator({ doc, tier: CLOUD_TIER, page, block: blockNo });
+        figures.push({ locator, name: b.img_path, page, kind });
         imageCount += 1;
         lines.push(`![${BLOCK_LABEL[type]}](${locator})`);
         const caption = pickCaption(b, type);
@@ -288,10 +304,17 @@ export function toCloudMarkdown(
 export function buildCloudResult(options: {
   contentList: string;
   contentListName?: string;
+  /**
+   * 这次提交覆盖的页数：整份解析 = 原 PDF 页数；分片解析 = `to-from+1`。
+   * 铁律①的 1:1 核对基准就是它，不是原 PDF 页数。
+   */
   expectedPages: number;
   sourceId: string;
+  /** 分片解析时本段第一页的绝对页号 - 1（`from-1`）；整份解析不传 */
+  pageOffset?: number;
 }): CloudConversion {
   const blocks = parseContentList(options.contentList);
+  const offset = Number.isInteger(options.pageOffset) && (options.pageOffset ?? 0) > 0 ? (options.pageOffset as number) : 0;
 
   let maxIdx = -1;
   for (const b of blocks) {
@@ -306,20 +329,26 @@ export function buildCloudResult(options: {
       '云端返回的块里没有一页能对上页码，这份结果不能用（没有写入任何内容）。',
     );
   }
-  assertPageCountMatches(cloudPages, options.expectedPages);
+  assertPageCountMatches(cloudPages, options.expectedPages, offset > 0 ? '这次提交的页范围页数' : undefined);
 
   const draft = toCloudMarkdown(blocks, {
     sourceId: options.sourceId,
     expectedPages: options.expectedPages,
+    pageOffset: offset,
   });
   const result = parseMarkdown(draft.markdown, { tier: CLOUD_TIER, producer: CLOUD_PRODUCER });
 
   /*
    * 最后再核一次：`parseMarkdown` 会按标记里的 M 补页，
-   * 所以这里等于复核「标记里写的 M」与「原 PDF 页数」一致 ——
+   * 所以这里等于复核「标记里写的 M」与「这次应覆盖的最后一页」一致 ——
    * 双保险，且万一以后有人改了标记生成逻辑也不会静默错位。
+   * 分片时 M = 段末绝对页号，所以比的是 `offset + expectedPages`。
    */
-  assertPageCountMatches(result.pageCount, options.expectedPages);
+  assertPageCountMatches(
+    result.pageCount,
+    offset + options.expectedPages,
+    offset > 0 ? '这次应覆盖到的最后一页' : undefined,
+  );
 
   return {
     result,

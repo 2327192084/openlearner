@@ -2100,13 +2100,18 @@ function mineruCloudStatusUrl(batchId) {
  * 主进程只取 `data.file_urls[0]` 这一个字段。这样云端返回结构变化时，
  * 只需要改渲染进程那一份解析。
  *
- * @param {{ bytes?: ArrayBuffer | ArrayBufferView, filename?: string, dataId?: string, token?: string }} payload
+ * 支持按页范围解析：给了 `pageRanges`（"5-7"、"1-2,5" 这种）就带进
+ * `files[0].page_ranges`，云端只解析这几页，返回的 page_idx 是**相对本段**的
+ * 0..n-1 —— 所以页号偏移只能由渲染进程按它自己提交的范围还原。
+ *
+ * @param {{ bytes?: ArrayBuffer | ArrayBufferView, filename?: string, dataId?: string, token?: string, pageRanges?: string }} payload
  */
 async function mineruCloudSubmit(payload) {
   const body = payload && typeof payload === 'object' ? payload : {};
   const token = typeof body.token === 'string' ? body.token.trim() : '';
   const filename = typeof body.filename === 'string' ? body.filename.trim() : '';
   const dataId = typeof body.dataId === 'string' ? body.dataId.trim() : '';
+  const rawPageRanges = body.pageRanges;
 
   const input = body.bytes;
   const bytes = input instanceof ArrayBuffer
@@ -2125,6 +2130,19 @@ async function mineruCloudSubmit(payload) {
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(dataId)) {
     return { ok: false, kind: 'invalid-request', message: 'data_id 不合法' };
   }
+  /*
+   * 页范围形状由云端决定："5-7"、"3"、"1-2,5" 都收，别的会被云端拒掉、
+   * 而报错又不说是哪个字段 —— 不如在这里先挡一次。
+   * 长度上限 200 是给「很多段乱跳」留的余量：正常分片不会超过几十个字符。
+   */
+  let pageRanges = '';
+  if (rawPageRanges !== undefined && rawPageRanges !== null) {
+    const candidate = typeof rawPageRanges === 'string' ? rawPageRanges.trim() : '';
+    if (candidate.length > 200 || !/^\d+(-\d+)?(,\d+(-\d+)?)*$/.test(candidate)) {
+      return { ok: false, kind: 'invalid-request', message: 'page_ranges 格式不对' };
+    }
+    pageRanges = candidate;
+  }
   if (!bytes || bytes.byteLength === 0) {
     return { ok: false, kind: 'invalid-request', message: '没有拿到文件字节' };
   }
@@ -2135,9 +2153,15 @@ async function mineruCloudSubmit(payload) {
    * 请求体按实测的固定形状拼：is_ocr 让云端走 OCR，model_version=vlm
    * 是唯一实测能跑通的模型（pipeline 版返回的结构不同），language=ch
    * 与产品的中文场景一致。
+   *
+   * page_ranges 只在真的给了范围时才出现：带一个空串云端会当成坏输入，
+   * 而不带这个键就是「解析整篇」—— 两种语义不能混。
    */
+  const fileEntry = { name: filename, data_id: dataId, is_ocr: true };
+  if (pageRanges) fileEntry.page_ranges = pageRanges;
+
   const requestBody = JSON.stringify({
-    files: [{ name: filename, data_id: dataId, is_ocr: true }],
+    files: [fileEntry],
     model_version: 'vlm',
     language: 'ch',
   });

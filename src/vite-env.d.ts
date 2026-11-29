@@ -132,8 +132,21 @@ interface OpenLeanerBridge {
   readonly mineruCloud?: {
     readonly available: boolean;
     readonly unavailableReason?: string;
-    /** 建批次 + PUT 字节；返回 submit 响应原文，由渲染侧解析 */
-    submit: (input: { bytes: ArrayBuffer; filename: string; dataId: string; token: string }) => Promise<
+    /**
+     * 建批次 + PUT 字节；返回 submit 响应原文，由渲染侧解析。
+     *
+     * `pageRanges`（2026-11-30）：分片解析的页范围，`"5-7"` / `"5"`；
+     * 不传 = 整份（主进程不会在请求体里带 `page_ranges` 这个键）。
+     * ⚠️ 别传空串：主进程把空串当格式错误，直接回 `invalid-request`，
+     * 它**不是**「整份」的意思。
+     */
+    submit: (input: {
+      bytes: ArrayBuffer;
+      filename: string;
+      dataId: string;
+      token: string;
+      pageRanges?: string;
+    }) => Promise<
       | { ok: true; raw: string; putStatus: number }
       | { ok: false; kind: string; message: string; httpStatus?: number; raw?: string; putStatus?: number }
     >;

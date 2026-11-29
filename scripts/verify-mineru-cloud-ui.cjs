@@ -44,7 +44,13 @@ const EXPECT_FIGURES = process.env.VERIFY_FIGURES === '1';
 const WAIT_LOOPS = Number(process.env.VERIFY_WAIT_LOOPS || 120);
 const TOKEN_FILE = path.join(ROOT, '.tmp', 'mineru-token.txt');
 const ELECTRON = path.join(ROOT, 'node_modules', 'electron', 'dist', 'electron.exe');
-const PORT = 9931;
+/*
+ * 调试端口。默认 9931，可用 VERIFY_PORT 换一个 —— 2026-11-30 真跑时撞过一次：
+ * 本机有别的程序占着 9931，Electron 的 devtools 服务起不来（日志里是
+ * `bind() ... 以一种访问权限不允许的方式做了一个访问套接字的尝试`），
+ * 脚本只会报「连不上 Electron 的调试端口」，看不出是端口被占。
+ */
+const PORT = Number(process.env.VERIFY_PORT || 9931);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -125,7 +131,9 @@ async function attach() {
     }
     await sleep(250);
   }
-  throw new Error('连不上 Electron 的调试端口');
+  throw new Error(
+    `连不上 Electron 的调试端口 ${PORT}（也可能是这个端口被别的程序占了，换一个：VERIFY_PORT=9943）`,
+  );
 }
 
 function launch() {
@@ -274,6 +282,80 @@ async function panelState(cdp) {
       hasProgress,
       buttons,
       text: (panel.innerText || '').slice(0, 600),
+    };
+  })()`);
+}
+
+/* --------------------------------------------------- 直接读库（不经界面） */
+
+/**
+ * 读一份资料每一页的正文。
+ *
+ * 为什么要绕开界面直接读库：分片解析的判据是「第 1 页一个字都没变、第 2/3 页
+ * 被重写」——这是数据层的事实，界面上只要有一句话写着「已转好」，看不出
+ * 写没写对页。阅读器还能分页渲染，比字符串比对更绕。
+ */
+async function readSourcePages(cdp, titlePart) {
+  return cdp.eval(`(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open('openleaner');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const getAll = (store) => new Promise((resolve, reject) => {
+      const req = db.transaction(store).objectStore(store).getAll();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const sources = await getAll('sources');
+    const target = sources.find((s) => String(s.title ?? '').includes(${JSON.stringify(titlePart)}));
+    if (!target) return { ok: false, reason: 'no-source' };
+    const segments = (await getAll('sourceSegments')).filter((s) => s.sourceId === target.id);
+    const byPage = {};
+    for (const seg of segments) {
+      const page = Number(seg.page) || 0;
+      byPage[page] = \`\${byPage[page] ?? ''}\${seg.text ?? ''}\`;
+    }
+    db.close();
+    return {
+      ok: true,
+      id: target.id,
+      title: target.title,
+      pageCount: target.pageCount,
+      segmentCount: segments.length,
+      byPage,
+    };
+  })()`);
+}
+
+/** 读云端作业记录：页范围、状态、有没有落库 */
+async function readCloudJob(cdp, sourceId) {
+  if (!sourceId) return null;
+  return cdp.eval(`(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open('openleaner');
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const rec = await new Promise((resolve, reject) => {
+      const req = db.transaction('settings').objectStore('settings').get(${JSON.stringify(
+        `mineru_cloud_job_${sourceId}`,
+      )});
+      req.onsuccess = () => resolve(req.result ?? null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    if (!rec) return null;
+    /*
+     * settings 分区一条记录就是「id + 作业字段」平铺（见 cloud-jobs.ts 的
+     * StoredCloudJob），不是 { key, value } 那种单例设置，所以直接读字段。
+     */
+    return {
+      state: rec.state ?? null,
+      pages: rec.pages ?? null,
+      range: rec.range ?? null,
+      ingested: rec.ingested ?? null,
+      batchId: rec.batchId ?? null,
     };
   })()`);
 }
@@ -658,16 +740,127 @@ async function panelState(cdp) {
 
       const blocked = await panelState(cdp);
       rec(
-        '★ 有文字层的 PDF：按钮被换成说明，不是点了才报错',
-        String(blocked.blocked).includes('不需要云端解析'),
+        '★ 有文字层的 PDF：整份上传被换成说明，不是点了才报错',
+        String(blocked.blocked).includes('不能这样上传到云端'),
         `blocked=${blocked.blocked} 按钮=${JSON.stringify(blocked.buttons)}`,
       );
       rec(
-        '★ 有文字层的 PDF：面板上没有开始按钮',
+        '★ 有文字层的 PDF：整份模式下没有开始按钮',
         !blocked.buttons.some((b) => b.includes('MinerU 云端解析')),
         JSON.stringify(blocked.buttons),
       );
+      const blockedReason = await cdp.eval(
+        `(() => {
+          const hints = [...document.querySelectorAll('.convert-panel__hint')];
+          return hints.map((h) => (h.innerText || '').trim()).join(' | ');
+        })()`,
+      );
+      rec(
+        '★ 说明里指出路：要补页就改成「指定页范围」',
+        String(blockedReason).includes('指定页范围'),
+        String(blockedReason).slice(0, 140),
+      );
       await cdp.shot('cloud-11-blocked-text-layer.png');
+
+      /* ---------- 11. 分片解析（2026-11-30，用户要的「补页」） ----------
+       *
+       * 用户原话：「未解析完全的文件解析不了，把分片解析的功能一起做进去吧」。
+       *
+       * 这一段的判据全部落在**库里的数据**上，不看提示文案：
+       *  - 只有选中的 2-3 页被重写，第 1 页逐字不变（merge 语义）
+       *  - 作业记录里存了页范围（重启后靠它算页码偏移，否则写完是错页）
+       *  - 云端返回的 page_idx 是段内相对编号，写回必须是绝对页号 2/3
+       * 只盯界面的话，「看起来成功了」和「真的写对页了」分不出来。
+       */
+      const beforeRange = await readSourcePages(cdp, 'course');
+      rec(
+        '分片前读到这份 PDF 的正文（作为对照）',
+        beforeRange.ok === true,
+        `页=${beforeRange.ok ? Object.keys(beforeRange.byPage).length : 0}`,
+      );
+      const page1Before = beforeRange.ok ? String(beforeRange.byPage[1] ?? '') : '';
+      const page2Before = beforeRange.ok ? String(beforeRange.byPage[2] ?? '') : '';
+      rec(
+        '对照成立：第 1/2 页原本就有正文（这就是「有文字层」的那份）',
+        page1Before.length > 20 && page2Before.length > 20,
+        `第1页 ${page1Before.length} 字 / 第2页 ${page2Before.length} 字`,
+      );
+
+      const modePicked = await cdp.eval(`(() => {
+        const modes = [...document.querySelectorAll('.prp__mode')];
+        const range = modes.find((m) => (m.innerText || '').includes('分片解析'));
+        const radio = range?.querySelector('input[type="radio"]');
+        if (!radio) return false;
+        radio.click();
+        return true;
+      })()`);
+      rec('★ 云端解析也能选「分片解析」（以前这个选项只给本机 MinerU）', modePicked === true);
+      await sleep(600);
+      await setInput(cdp, '.prp__range label.prp__field:nth-of-type(1) .prp__input', '2');
+      await setInput(cdp, '.prp__range label.prp__field:nth-of-type(2) .prp__input', '3');
+      await sleep(700);
+      const rangeHint = await cdp.eval(
+        `(() => (document.querySelector('.prp__ok, .prp__bad')?.innerText || '').trim())()`,
+      );
+      rec(
+        '★ 界面接受 2-3 页这个范围（没有红字）',
+        String(rangeHint).includes('第 2'),
+        String(rangeHint).slice(0, 80),
+      );
+
+      const afterRangeSelect = await panelState(cdp);
+      rec(
+        '★ 改成指定页范围后，开始按钮回来了（不再被「整份上传」拦住）',
+        /* 分片模式下按钮文案是「解析这几页」，不是整份那句 */
+        afterRangeSelect.buttons.some((b) => b.includes('解析这几页')),
+        JSON.stringify(afterRangeSelect.buttons),
+      );
+      await cdp.shot('cloud-12-range-selected.png');
+
+      const rangeStarted = await clickText(cdp, '.convert-panel button', '解析这几页');
+      rec('点开始，只把这几个页传到云端', rangeStarted === true);
+
+      let rangeFinal = { found: false };
+      for (let i = 0; i < WAIT_LOOPS; i += 1) {
+        await sleep(3000);
+        rangeFinal = await panelState(cdp);
+        if (rangeFinal.doneTitle || rangeFinal.fail) break;
+        if (i === 0) await cdp.shot('cloud-13-range-running.png');
+      }
+      rec(
+        '★ 分片解析跑完（并写回本地）',
+        Boolean(rangeFinal.doneTitle),
+        rangeFinal.doneTitle ?? rangeFinal.fail ?? rangeFinal.phase ?? '',
+      );
+
+      const afterRange = await readSourcePages(cdp, 'course');
+      rec('分片后重新读库', afterRange.ok === true, `页=${afterRange.ok ? Object.keys(afterRange.byPage).length : 0}`);
+      if (afterRange.ok) {
+        const page1After = String(afterRange.byPage[1] ?? '');
+        const page2After = String(afterRange.byPage[2] ?? '');
+        const page3After = String(afterRange.byPage[3] ?? '');
+        rec(
+          '★ 第 1 页逐字没变（分片是补页，不是重写整本）',
+          page1Before.length > 20 && page1After === page1Before,
+          `前=${page1Before.slice(0, 30)}… 后=${page1After.slice(0, 30)}…`,
+        );
+        rec(
+          '★ 第 2 页被这次云端结果重写（段内 page_idx 0 → 第 2 页）',
+          page2After.length > 0 && page2After !== page2Before,
+          `前=${page2Before.slice(0, 30)}… 后=${page2After.slice(0, 30)}…`,
+        );
+        rec('★ 第 3 页也有正文（段内 page_idx 1 → 第 3 页）', page3After.length > 0, `${page3After.length} 字`);
+      }
+
+      const rangeJob = await readCloudJob(cdp, afterRange.ok ? afterRange.id : '');
+      rec(
+        '★ 作业记录里存了页范围（重启后靠它算页码偏移）',
+        rangeJob?.range?.from === 2 && rangeJob?.range?.to === 3,
+        `job=${JSON.stringify(
+          rangeJob && { state: rangeJob.state, pages: rangeJob.pages, range: rangeJob.range, ingested: rangeJob.ingested },
+        )}`,
+      );
+      await cdp.shot('cloud-14-range-done.png');
     }
   } catch (err) {
     rec('脚本自身跑完', false, err instanceof Error ? err.message : String(err));

@@ -106,6 +106,17 @@ export type MineruCloudErrorKind =
   | 'invalid-response'
   | 'api-error'
   | 'http'
+  /**
+   * MinerU Token 失效/过期（2026-11-30 实测：HTTP 401 + `msgCode:"A0211"` +
+   * `msg:"user token expired"`）。
+   *
+   * 单独一类而不是并进 `http`：这类错误重试一万次也不会好，用户要做的
+   * 是去设置里换一个 Token。混在「网络/服务器错误，稍后重试」里会让人
+   * 一直点重试。
+   */
+  | 'token-expired'
+  /** 页范围本身不合法（负数、起止颠倒、超出总页数） */
+  | 'invalid-range'
   | 'timeout'
   | 'network'
   | 'too-large'
@@ -121,7 +132,21 @@ export type MineruCloudErrorKind =
   /** 库里没有这份资料的原文件字节（云端解析只能上传原件） */
   | 'no-file'
   /** 同一份资料已有一个没走完的云端任务（铁律②） */
-  | 'already-running';
+  | 'already-running'
+  /**
+   * 以下五个是**主进程自己的**失败分类，原样透出来给界面用。
+   *
+   * 桥（`electron/main.cjs`）分得比这里细：`http-error` 是「HTTP 非 2xx」、
+   * `put-failed` 是「预签名地址上传失败」、`internal` 是主进程自己出的错。
+   * 不并进上面那几个是对的 —— 文案不一样；但**必须出现在这个联合里**，
+   * 否则 `raiseBridgeFailure` 只能强转，界面按 kind 匹配 hint 时会落到
+   * 默认那句「再试一次」，用户拿不到「去重新领 Token」这种能动的建议。
+   */
+  | 'http-error'
+  | 'put-failed'
+  | 'unsupported-image'
+  | 'not-found'
+  | 'internal';
 
 /**
  * 云端链路的错误。
@@ -144,7 +169,15 @@ export class MineruCloudError extends Error {
 
 /** 这些错误重试有意义（换个时刻可能就好了）；token/大小/页数类重试也没用。 */
 export function isRetryableError(kind: MineruCloudErrorKind): boolean {
-  return kind === 'http' || kind === 'timeout' || kind === 'network' || kind === 'api-error' || kind === 'zip';
+  return (
+    kind === 'http' ||
+    /* 桥那一层叫 http-error，语义同上：换一次可能就好 */
+    kind === 'http-error' ||
+    kind === 'timeout' ||
+    kind === 'network' ||
+    kind === 'api-error' ||
+    kind === 'zip'
+  );
 }
 
 /**
@@ -220,13 +253,81 @@ export function checkPageCount(pageCount: number | null | undefined): number {
  * 「第 12 页」看到的可能是别的页，而知识点锚点全按页号存 —— 这种错
  * 比「没解析」严重得多，因为它看起来是好的。
  */
-export function assertPageCountMatches(cloudPages: number, expectedPages: number): void {
+export function assertPageCountMatches(cloudPages: number, expectedPages: number, label?: string): void {
   if (cloudPages !== expectedPages) {
+    /*
+     * 分片解析时基准是「这一段几页」，不是原 PDF 页数（2026-11-30）。
+     * 所以错误里那半句要能换 —— 否则用户会看到「与提交的页范围页数（3）
+     * 不一致」旁边还写着「原 PDF 页数（3）」，两个 3 看着像我们算错了。
+     */
+    const against = label ?? '原 PDF 页数';
     throw new MineruCloudError(
       'page-count-mismatch',
-      `MinerU 返回页数（${cloudPages}）与原 PDF 页数（${expectedPages}）不一致，已放弃。`,
+      `MinerU 返回页数（${cloudPages}）与${against}（${expectedPages}）不一致，已放弃。`,
     );
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* 页范围（分片解析）                                                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 一次云端解析覆盖的页范围（1 基，含两端）。
+ *
+ * `from === 1 && to === totalPages` 与「整份」等价，但我们不用它表示整份：
+ * 整份时传 `null`，请求里**不带 `page_ranges`**（实测不带该键才是整份语义，
+ * 带 `1-36` 也能跑，但少一个键就少一处歧义）。
+ */
+export interface CloudPageRange {
+  from: number;
+  to: number;
+}
+
+/**
+ * 校验页范围。
+ *
+ * 为什么要单独校验：`page_ranges` 是**字符串拼进去的**，`from`/`to` 直接来自
+ * 界面输入。拼错一个字云端会当成另一段（甚至整份）解析，等回来页数对不上
+ * 才报错 —— 那时已经花掉一次额度了。所以宁可在提交前拦住。
+ *
+ * 返回规范化后的 `{from,to}`；`range` 为空时返回 null（= 整份）。
+ */
+export function checkPageRange(
+  range: CloudPageRange | null | undefined,
+  totalPages: number,
+): CloudPageRange | null {
+  if (!range) return null;
+  const { from, to } = range;
+  if (!Number.isInteger(from) || !Number.isInteger(to)) {
+    throw new MineruCloudError('invalid-range', '页范围必须是整数页码，已停止提交。');
+  }
+  if (from < 1 || to < 1) {
+    throw new MineruCloudError('invalid-range', `页范围不能从第 ${from < to ? from : to} 页之前开始，页码从 1 数起。`);
+  }
+  if (to < from) {
+    throw new MineruCloudError('invalid-range', `页范围写反了（${from}-${to}）：起始页不能大于结束页。`);
+  }
+  if (to > totalPages) {
+    throw new MineruCloudError(
+      'invalid-range',
+      `页范围 ${from}-${to} 超出了这份 PDF 的 ${totalPages} 页，已停止提交。`,
+    );
+  }
+  const pages = to - from + 1;
+  if (pages > MINERU_MAX_PAGES) {
+    throw new MineruCloudError(
+      'too-many-pages',
+      `这次选了 ${pages} 页，超过云端解析上限 600 页，请分几次解析。`,
+    );
+  }
+  return { from, to };
+}
+
+/** 页范围 → 上游 `page_ranges` 的值（单页也接受 `"5"`；实测两种都认）。 */
+export function toPageRangesArg(range: CloudPageRange | null | undefined): string | undefined {
+  if (!range) return undefined;
+  return range.from === range.to ? String(range.from) : `${range.from}-${range.to}`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -243,8 +344,29 @@ export interface MineruSubmitResult {
 interface ApiEnvelope {
   code?: unknown;
   msg?: unknown;
+  /** 上游的错误码（2026-11-30 实测：token 过期是 `A0211`） */
+  msgCode?: unknown;
+  success?: unknown;
+  traceId?: unknown;
   data?: unknown;
 }
+
+/**
+ * 这段文本是不是「Token 过期/无效」。
+ *
+ * 为什么要按文本认，而不是只看 HTTP 401：实测上游对过期 Token 回
+ * `HTTP 401` + `{"msgCode":"A0211","msg":"user token expired"}`，
+ * 但主进程对非 2xx 只回 `{kind:'http-error', httpStatus, raw}`（保留原文），
+ * 而 200 + `code!==0` 的老式错误也可能写着 token 字样。两种都要认出来。
+ */
+export function isTokenExpiredSignal(text: string): boolean {
+  if (!text) return false;
+  return /A021[0-9]/.test(text) || /token\s*(expired|invalid|过期|失效)/i.test(text);
+}
+
+/** Token 失效时给用户的那句话（界面直接显示）。 */
+export const TOKEN_EXPIRED_MESSAGE =
+  'MinerU Token 失效了（云端回：token expired）。到「设置 → 文档解析」里重新填一个 Token 再试。';
 
 function parseEnvelope(raw: string, token: string): ApiEnvelope {
   let parsed: unknown;
@@ -271,8 +393,25 @@ function parseEnvelope(raw: string, token: string): ApiEnvelope {
  */
 function assertApiOk(env: ApiEnvelope, token: string): void {
   const code = env.code;
-  if (code === 0 || code === '0' || code === undefined) return;
+  if (code === 0 || code === '0' || code === undefined) {
+    /*
+     * 200 + code 缺省也可能是「没受理」：实测出错时上游会给
+     * `success:false` + `msgCode`，即使 HTTP 是 200。这里认一下，
+     * 免得把「Token 过期」当成一次成功，然后在拿不到 batch_id 时
+     * 报成「云端没返回上传地址」（误导用户去换文件重试）。
+     */
+    const msg = typeof env.msg === 'string' ? env.msg : '';
+    const msgCode = typeof env.msgCode === 'string' ? env.msgCode : '';
+    if (env.success === false && isTokenExpiredSignal(`${msgCode} ${msg}`)) {
+      throw new MineruCloudError('token-expired', TOKEN_EXPIRED_MESSAGE);
+    }
+    return;
+  }
   const msg = typeof env.msg === 'string' && env.msg.trim() ? env.msg.trim() : '未给出原因';
+  // Token 过期是「换了 Token 就能好」，与「这次请求被拒」不是一类问题
+  if (isTokenExpiredSignal(`${String(env.msgCode ?? '')} ${msg}`)) {
+    throw new MineruCloudError('token-expired', TOKEN_EXPIRED_MESSAGE);
+  }
   throw new MineruCloudError(
     'api-error',
     redactToken(`云端拒绝了这次请求（code=${String(code)}）：${msg}`, token),
@@ -416,6 +555,10 @@ export interface BridgeFailure {
   ok: false;
   kind: string;
   message: string;
+  /** 主进程 `http-error` 分支带回来的 HTTP 状态码（401 用来认 Token 过期） */
+  httpStatus?: number;
+  /** 主进程 `http-error` 分支带回来的响应正文原文（已截断） */
+  raw?: string;
 }
 
 /**
@@ -429,9 +572,14 @@ export interface MineruCloudTransport {
   readonly available: boolean;
   readonly unavailableReason?: string;
   /** 建批次并把字节 PUT 上去；返回 submit 的原始正文（由本文件解析） */
-  submit(input: { bytes: ArrayBuffer; filename: string; dataId: string; token: string }): Promise<
-    { ok: true; raw: string; putStatus: number } | BridgeFailure
-  >;
+  submit(input: {
+    bytes: ArrayBuffer;
+    filename: string;
+    dataId: string;
+    token: string;
+    /** 分片解析：`"5-7"` / `"5"`；不传 = 整份（请求里不带 `page_ranges`） */
+    pageRanges?: string;
+  }): Promise<{ ok: true; raw: string; putStatus: number } | BridgeFailure>;
   /** 查一次进度；返回原始正文 */
   status(input: { batchId: string; token: string }): Promise<
     { ok: true; httpStatus: number; raw: string } | BridgeFailure
@@ -489,5 +637,19 @@ export function getMineruCloudTransport(): MineruCloudTransport {
  */
 export function raiseBridgeFailure(res: BridgeFailure, token: string): never {
   const kind = (res.kind || 'network') as MineruCloudErrorKind;
+
+  /*
+   * Token 过期在桥这一层是 `http-error`（HTTP 401），要翻成自己的 kind，
+   * 否则界面只会说「云端返回 HTTP 401，稍后重试」，用户就一直重试。
+   * 判定看两处：状态码 401/403，或响应正文里的 `A0211`/`token expired`。
+   *
+   * 注意 `kind` 的拼写：桥用 `http-error`（见 main.cjs 的 submit/download），
+   * 不是 `http`。两个都认，免得以后桥那边统一叫法时这里又漏掉。
+   */
+  const httpLike = kind === 'http' || kind === 'http-error';
+  if (httpLike && (res.httpStatus === 401 || res.httpStatus === 403 || isTokenExpiredSignal(res.raw ?? ''))) {
+    throw new MineruCloudError('token-expired', TOKEN_EXPIRED_MESSAGE);
+  }
+
   throw new MineruCloudError(kind, redactToken(res.message || '云端请求失败，请稍后重试。', token));
 }

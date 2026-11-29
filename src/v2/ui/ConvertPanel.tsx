@@ -264,7 +264,7 @@ export function ConvertPanel({
   const isCloudOcr = engine === 'deepseek';
   /** 走的是 MinerU 云端解析那条路吗（2026-11-29） */
   const isMineruCloud = engine === 'cloud';
-  /** 两条云端路的共同点：整份上传、不分片、文件离开本机 */
+  /** 两条云端路的共同点：文件离开本机、不读本机磁盘路径（分片只对 MinerU 云端开放） */
   const isCloud = isCloudOcr || isMineruCloud;
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   /**
@@ -279,8 +279,11 @@ export function ConvertPanel({
    * 界面已经不给他分片选项了，但用户可能先选了分片、再切到云 OCR，
    * parseMode 还停留在 'range'。这里统一兜一层：云 OCR 永远按整本处理，
    * 绝不把页范围发给 runner（渲染的按钮/说明也用这个值，保持一致）。
+   *
+   * ⚠️ MinerU 云端解析（2026-11-30）**不在此列**：它支持 `page_ranges`，
+   * 分片是它补页的主要用法，所以只有 DeepSeek 云 OCR 走这条兜底。
    */
-  const effectiveParseMode: ParseMode = isCloud ? 'full' : parseMode;
+  const effectiveParseMode: ParseMode = isCloudOcr ? 'full' : parseMode;
   const [rangeStart, setRangeStart] = useState('1');
 
   /**
@@ -349,19 +352,25 @@ export function ConvertPanel({
   const cloudReason = cloud?.reason ?? '这个环境没有云端解析（需要在桌面版里用）。';
 
   /**
-   * 入口只对「没有文字层的 PDF」开放（方案第 3 节铁律⑦的同类要求：
-   * 不给用不了的情况摆一个能点的按钮）。
+   * 云端解析的两条准入（2026-11-30 起）：
+   *
+   *  1. **整份上传只给没有文字层的 PDF** —— 有文字层的资料不需要 OCR，
+   *     整份上传是白花钱。
+   *  2. **分片（指定页范围）对任何 PDF 都开放** —— 用户原话「未解析完全的
+   *     文件解析不了」：一份有文字层但只解析了一半的 PDF，补页正是分片的用途。
    *
    * 为什么不在 ParsePage 那边拦：面板是唯一知道这份资料真实 `textStatus`
    * 与 `kind` 的地方，而且用户可能在面板开着的时候从列表里切换资料。
    */
   const cloudEligible =
-    !isMineruCloud || (source.kind === 'pdf' && source.textStatus === 'no-text-layer');
+    !isMineruCloud ||
+    (source.kind === 'pdf' &&
+      (source.textStatus === 'no-text-layer' || effectiveParseMode === 'range'));
   const cloudBlockedReason = cloudEligible
     ? null
     : source.kind !== 'pdf'
       ? '云端解析只开放给 PDF。这份资料不是 PDF，用本地 MinerU 处理。'
-      : '这份 PDF 已经有文字层了，不需要走云端解析（云端那份是给扫描件准备的）。';
+      : '这份 PDF 已经有文字层了 —— 整份上传只给扫描件。想用云端补某几页，把上面改成「指定页范围」。';
 
   /**
    * 防止同一份资料被同时跑两遍（双开窗口 / 连点两次 / 恢复轮询与手动开始撞车）。
@@ -408,7 +417,13 @@ export function ConvertPanel({
    * 不能让一进页面就出现一个假的「进行中」。
    */
   useEffect(() => {
-    if (!isMineruCloud || !cloudAvailable || !cloudEligible) return;
+    /*
+     * 这里**不能**用 cloudEligible 当门槛（2026-11-30）：
+     * 分片任务的资料可能是有文字层的 PDF，而重开应用时 parseMode 回到
+     * 默认的「完整解析」，cloudEligible 于是变 false —— 那条已计费的
+     * 分片任务就再也接不上了。恢复只看「是不是 PDF」与有没有记录。
+     */
+    if (!isMineruCloud || !cloudAvailable || source.kind !== 'pdf') return;
     if (!cloudJobs) return;
     const jobs = cloudJobs;
     const readToken = cloud?.readToken;
@@ -417,13 +432,19 @@ export function ConvertPanel({
     let cancelled = false;
     void (async () => {
       const job = await jobs.findResumableJob(source.id);
-      const finishedButNotIngested = job ? null : (await jobs.get(source.id));
+      const stored = job ? null : await jobs.get(source.id);
       /*
        * 两种情况都要接：还在跑的（findResumableJob）与「已 done 但没落库」
        * 的（get）。后者的正文还没写进去 —— 那是用户最亏的一种：
        * 云端已经识别完（钱花了），本地却什么都没有。
+       *
+       * `!stored.ingested` 这个条件是 2026-11-30 真跑抓出来的（截图里
+       * 面板永远停在「云端解析完成，已写入本地」的进行中态）：写回之后
+       * source 变了、`onConverted` 换了身份，这个 effect 会再跑一次 ——
+       * 那时作业是 done + ingested，却被当成「done 但没落库」，于是又
+       * 恢复一次，把已经收尾的界面重新按回 running，然后再也回不来。
        */
-      const target = job ?? (finishedButNotIngested?.state === 'done' ? finishedButNotIngested : null);
+      const target = job ?? (stored && stored.state === 'done' && !stored.ingested ? stored : null);
       if (cancelled || !target) return;
       if (cloudBusyRef.current) return;
       cloudBusyRef.current = true;
@@ -443,6 +464,7 @@ export function ConvertPanel({
           },
         });
         if (out) applyCloudOutcome(out);
+        else if (aliveRef.current) setPhase({ kind: 'idle' });
       } catch (err) {
         failCloud(err);
       } finally {
@@ -456,7 +478,7 @@ export function ConvertPanel({
   }, [
     isMineruCloud,
     cloudAvailable,
-    cloudEligible,
+    source.kind,
     cloudJobs,
     source.id,
     sourceService,
@@ -543,7 +565,7 @@ export function ConvertPanel({
         setPhase({
           kind: 'failed',
           message: cloudBlockedReason,
-          hint: '云端解析是给扫描件（没有文字层的 PDF）准备的，这份资料用本地 MinerU 就好。',
+          hint: '整份上传只给扫描件用；要补某几页，就把上面改成「指定页范围」再解析。',
           trouble: 'mineru-cloud',
         });
         return;
@@ -636,6 +658,11 @@ export function ConvertPanel({
             sourceService,
             token,
             jobs: cloudJobs,
+            /*
+             * 分片（2026-11-30）：整份时是 null，cloud-run 据此**不带**
+             * `page_ranges`；分片时是上面算出并已校验过的页范围。
+             */
+            range,
             onProgress: (p) => {
               if (aliveRef.current) {
                 setPhase({ kind: 'running', progress: cloudProgressToPanel(p) });
@@ -905,6 +932,32 @@ export function ConvertPanel({
    */
   const hasText = !needsConversion(source.textStatus, source.kind);
 
+  /*
+   * 解析方式选择器（2026-11-30 提到外面复用）。
+   *
+   * 为什么要复用：有文字层的 PDF 选了「完整解析」时，面板会显示
+   * 「这份 PDF 已经有文字层了……把上面改成「指定页范围」」——
+   * 可当时那个「上面」根本没渲染（被拦下的分支只画了一句说明），
+   * 用户按提示找控件却找不到（真跑验收就挂在这里：`分片解析` 的
+   * radio 点不到）。所以拦下时也要把选择器摆在说明旁边。
+   */
+  const rangePicker = (
+    <PageRangePicker
+      mode={parseMode}
+      onModeChange={setParseMode}
+      start={rangeStart}
+      onStartChange={setRangeStart}
+      end={rangeEnd}
+      onEndChange={(v) => {
+        /* 记下「用户动过」，避免 pageCount 到位后覆盖他填的数 */
+        userTouchedEnd.current = true;
+        setRangeEnd(v);
+      }}
+      pageCount={source.pageCount}
+      fullOnly={isCloudOcr}
+    />
+  );
+
   return (
     <div className="convert-panel">
       {hasText ? (
@@ -913,8 +966,15 @@ export function ConvertPanel({
           <p className="convert-panel__hint">
             这份资料已经有正文了（{source.segmentCount ?? 0} 段
             {source.pageCount ? ` / 共 ${source.pageCount} 页` : ''}）。
-            {isCloud ? (
+            {isCloudOcr ? (
               <>云端 OCR 只支持整本解析，重新解析会覆盖已有正文（通常只有识别质量不满意时才需要）。</>
+            ) : isMineruCloud ? (
+              /*
+               * 2026-11-30：分片解析上线后，这块的语义变了 ——
+               * 用户说「未解析完全的文件解析不了」，要的正是这里：
+               * 选页范围补齐，而不是重跑整本。
+               */
+              <>想补齐没解析的页：上面选「指定页范围」，云端只解析那几页，其它的页保持原样。</>
             ) : (
               <>想解析还没解析的页，用下面的「分片解析」再跑一次 —— 新解析的页会合并进来，已解析的页不会丢。</>
             )}
@@ -964,13 +1024,23 @@ export function ConvertPanel({
          */
         (phase.kind === 'idle' || (phase.kind === 'failed' && phase.trouble === 'invalid-range')) ? (
         /*
-         * 入口只对「没有文字层的 PDF」开放（方案第 3 节）。
-         * 不合适的资料就把按钮换成一句说明 —— 点了才报错是假开关。
+         * 准入不满足时把按钮换成说明（方案第 3 节：点了才报错是假开关）。
+         *
+         * 2026-11-30 起有两种不满足：不是 PDF，或有文字层却选了「完整解析」。
+         * 后者只是「整份不行」，改成指定页范围就能用 —— 所以标题不能再写
+         * 「这份资料不需要云端解析」，那句话会让用户以为这条路对这份资料关了。
+         *
+         * 而且说明旁边必须留着解析方式选择器：提示里写着「把上面改成
+         * 指定页范围」，控件却不在，用户只能干瞪眼（验收脚本真挂在这）。
+         * 不是 PDF 时（改页范围也救不回来）就只留说明。
          */
-        <div className="convert-panel__unavailable">
-          <p className="convert-panel__unavail-title">这份资料不需要云端解析</p>
-          <p className="convert-panel__hint">{cloudBlockedReason}</p>
-        </div>
+        <>
+          <div className="convert-panel__unavailable">
+            <p className="convert-panel__unavail-title">这份资料不能这样上传到云端</p>
+            <p className="convert-panel__hint">{cloudBlockedReason}</p>
+          </div>
+          {source.kind === 'pdf' ? rangePicker : null}
+        </>
       ) : phase.kind === 'idle' ||
         phase.kind === 'running' ||
         /*
@@ -1020,7 +1090,9 @@ export function ConvertPanel({
               ) : null}
               <p className="convert-panel__note">
                 {isMineruCloud
-                  ? '整份上传到 mineru.net，由官方 vlm 模型识别。每 5 秒查一次进度；页数由云端给出，没给就只显示阶段。可以切走做别的，回来会接着等。'
+                  ? effectiveParseMode === 'range'
+                    ? '只把这几个页上传到 mineru.net，由官方 vlm 模型识别。每 5 秒查一次进度；页数由云端给出，没给就只显示阶段。可以切走做别的，回来会接着等。'
+                    : '整份上传到 mineru.net，由官方 vlm 模型识别。每 5 秒查一次进度；页数由云端给出，没给就只显示阶段。可以切走做别的，回来会接着等。'
                   : isCloudOcr
                     ? '正在整份上传并由服务端识别。按页计费；上传阶段没有百分比可看，注意别关窗口。'
                     : '整本大书要几十分钟。进度是 MinerU 当前阶段的进度（比如「文字识别 112/252」），不是整本的百分比 —— 阶段会往下走，说明它在干活。'}
@@ -1036,22 +1108,10 @@ export function ConvertPanel({
               {/*
                 云 OCR（DeepSeek）不支持按页范围解析（ocr-runner 会直接报错），
                 所以只给它「整本解析」，不显示分片选项——别让用户选了再撞错。
-                本机 MinerU 照旧可选完整 / 分片。
+                本机 MinerU 与 **MinerU 云端**（2026-11-30 起）都可以选完整/分片：
+                云端走上游 `page_ranges`，本地拆不拆文件由它自己管。
               */}
-              <PageRangePicker
-                mode={parseMode}
-                onModeChange={setParseMode}
-                start={rangeStart}
-                onStartChange={setRangeStart}
-                end={rangeEnd}
-                onEndChange={(v) => {
-                  /* 记下「用户动过」，避免 pageCount 到位后覆盖他填的数 */
-                  userTouchedEnd.current = true;
-                  setRangeEnd(v);
-                }}
-                pageCount={source.pageCount}
-                fullOnly={isCloud}
-              />
+              {rangePicker}
 
               <button
                 type="button"
@@ -1080,7 +1140,7 @@ export function ConvertPanel({
                 {effectiveParseMode === 'full'
                   ? hasText
                     ? '会把整本重新解析一遍，覆盖已有正文（通常只有识别质量不满意时才需要）。整本大书可能要几十分钟。'
-                    : isCloud
+                    : isCloudOcr
                       ? /*
                          * 云 OCR 的说明（2026-11-16 补）。
                          * 原来这里说的是「下载识别模型」—— 那是 MinerU 的事，
@@ -1093,12 +1153,18 @@ export function ConvertPanel({
                            * MinerU 云端解析的说明（2026-11-29）。
                            * 三件事必须写在按钮旁边，而不是只写在设置页：
                            * 文件会离开本机、按官方价格计费、会切出插图。
+                           *
+                           * ⚠️ 这里原来写的是 `isCloud`，把 MinerU 云端和
+                           * DeepSeek 云 OCR 混成一支 —— 结果选了 MinerU 云端
+                           * 却看到 DeepSeek 的「不会切出插图」，等于界面在说谎。
                            */
                           '整份上传到 mineru.net 由官方 vlm 模型识别，不用在本机装任何东西，会切出插图（比 DeepSeek 云 OCR 多这一项）。按官方价格计费；文件会上传到 mineru.net，不点这个按钮就不会上传。'
                         : '首次运行可能要下载识别模型，会有一段没有反应 —— 那是正常的，不是卡死了。整本大书可能要几十分钟。'
-                  : isCloud
-                    ? '云端解析目前只能整份上传，做不到只解析指定页范围 —— 需要按页解析请切回本机 MinerU。'
-                    : '只解析指定的页范围，通常几十秒就好。适合先看某一章，或分批把整本凑齐。'}
+                  : isCloudOcr
+                    ? '云端 OCR 目前只能整份上传，做不到只解析指定页范围 —— 需要按页解析请切回本机 MinerU。'
+                    : isMineruCloud
+                      ? '只把这几页上传到 mineru.net 解析（云端按 page_ranges 裁），已经解析过的页保持原样。补页就用这个。'
+                      : '只解析指定的页范围，通常几十秒就好。适合先看某一章，或分批把整本凑齐。'}
               </p>
 
               {/*
@@ -1227,7 +1293,11 @@ export function ConvertPanel({
 function hintForCloud(kind: string): string {
   switch (kind) {
     case 'no-token':
-      return '到「设置 → 解析」里填一次 MinerU 官方 Token（免费注册就有）。填完回来再点一次。';
+      return '到「设置 → 文档解析」里填一次 MinerU 官方 Token（免费注册就有）。填完回来再点一次。';
+    case 'token-expired':
+      return 'Token 过期了（MinerU 那边的凭据有有效期）。到「设置 → 文档解析」里重新领一个填进去，再点一次就行 —— 这次没有扣页，也没有写入任何内容。';
+    case 'invalid-range':
+      return '页范围不合法（起止颠倒、超出总页数，或不是整数）。改成这份 PDF 里真实存在的页再解析。';
     case 'bridge-missing':
       return '云端解析要在桌面版里用 —— 浏览器直开没有上传通道。';
     case 'too-large':
@@ -1249,7 +1319,13 @@ function hintForCloud(kind: string): string {
     case 'api-error':
       return 'MinerU 那边报了错（原因在上面的原话里）。常见是文件损坏或格式不支持；换成本机 MinerU 试试。';
     case 'http':
-      return '云端请求被拒绝。检查 Token 是否还有效（设置 → 解析），或者到 mineru.net 看看账户状态。';
+    case 'http-error':
+      return '云端请求被拒绝。检查 Token 是否还有效（设置 → 文档解析），或者到 mineru.net 看看账户状态。';
+    case 'put-failed':
+      return '上传到云端存储这一步失败了（预签名地址没过）。多半是网络中断，重试一次 —— 文件没有解析，也不会扣页。';
+    case 'unsupported-image':
+    case 'not-found':
+      return '取插图时读不到文件（解析缓存可能已被清理）。正文已经写好了，插图可以重新解析这份资料补上。';
     case 'invalid-batch':
     case 'bad-response':
     case 'invalid-response':
@@ -1261,6 +1337,8 @@ function hintForCloud(kind: string): string {
       return '这次请求被安全策略拦下了（域名或路径不在白名单里）。这是程序的问题，请反馈。';
     case 'empty-file':
       return '这份文件是空的（0 字节），没有可解析的内容。重新导入一次试试。';
+    case 'internal':
+      return '主进程处理这次云端解析时自己出错了（不是网络问题）。把上面的原话记下来反馈给我们。';
     default:
       return '再试一次；如果一直失败，改用本机 MinerU 解析这份资料。';
   }

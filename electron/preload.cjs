@@ -421,6 +421,10 @@ const openleanerApi = Object.freeze({
      *
      * 返回值 `{ ok, raw, putStatus }`，raw 是申请接口的响应正文原文 ——
      * batch_id 由渲染进程从 raw 里解析，主进程不替它解析（一份逻辑只写一次）。
+     *
+     * 这里用 `...request` 而不是逐个挑字段：请求形状由主进程那张表决定，
+     * 新增参数（如分片解析用的 pageRanges）就不必回来改这一层；字段校验
+     * 全在主进程，多传一个没用的键不会到云端，只会被忽略。
      */
     submit: (request) => ipcRenderer.invoke('openleaner:mineru-cloud', { ...request, action: 'submit' }),
 
