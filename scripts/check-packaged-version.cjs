@@ -12,16 +12,31 @@ const path = require('node:path');
 const asarPath = path.join(__dirname, '..', 'release', 'win-unpacked', 'resources', 'app.asar');
 
 const entries = asar.listPackage(asarPath);
-const mainJs = entries.find((f) => /assets[\\/]index-.*\.js$/.test(f) && !/pdf/.test(f));
 
-if (!mainJs) {
+/*
+ * 主 bundle 取**最大的**那个 `assets/index-*.js`。
+ *
+ * 原来用的是 `find()`——第一个命中就算。0.41.0 加了云端解析的懒加载分片后，
+ * `index-*.js` 有两个（24KB 的入口分片与 2.1MB 的主 bundle），`listPackage`
+ * 的顺序先给出小的那个，于是脚本抽了 24KB 的壳去查关键字，六项全 FAIL，
+ * 打出来的包看着像旧的。按体积取最大才稳。
+ */
+const candidates = entries.filter((f) => /assets[\\/]index-.*\.js$/.test(f) && !/pdf/.test(f));
+let rel = null;
+let js = '';
+for (const f of candidates) {
+  const relPath = f.replace(/^[\\/]+/, '');
+  const text = asar.extractFile(asarPath, relPath).toString('utf8');
+  if (text.length > js.length) {
+    rel = relPath;
+    js = text;
+  }
+}
+
+if (!rel) {
   console.error('找不到主 bundle');
   process.exit(1);
 }
-
-// listPackage 返回的路径带前导分隔符，extractFile 需要相对路径
-const rel = mainJs.replace(/^[\\/]+/, '');
-const js = asar.extractFile(asarPath, rel).toString('utf8');
 
 console.log(`主 bundle: ${rel}`);
 console.log(`大小: ${(js.length / 1024 / 1024).toFixed(2)} MB\n`);
@@ -31,8 +46,16 @@ const checks = [
   ['P5 测试连接按钮', '测试连接', 'want'],
   ['新徽标（示例后端·非 AI）', '示例后端·非 AI', 'want'],
   ['cMap 配置（cmaps/）', 'cmaps/', 'want'],
-  ['扫描件路线①（本地文字识别）', '本地文字识别', 'want'],
+  /*
+   * 这条原来查「本地文字识别」—— 5399e35（OCR 接进界面 + 清理过期文案）
+   * 把这句文案换成引擎卡里的「本地 MinerU」，从此这个关键字在包里恒为 0，
+   * 脚本每次都以 exit 1 结尾，等于这条闸门一直在报假警。
+   */
+  ['扫描件路线①（本地 MinerU）', '本地 MinerU', 'want'],
   ['扫描件路线②（看图模型）', '看图模型', 'want'],
+  ['云端解析入口（MinerU 云端解析）', 'MinerU 云端解析', 'want'],
+  ['云端解析上传域名（mineru.net）', 'mineru.net', 'want'],
+  ['云端解析来源标记（mineru-cloud-vlm）', 'mineru-cloud-vlm', 'want'],
   ['旧占位文案（应已删除）', '暂不可用，P5 接入', 'avoid'],
   ['旧占位文案变体（应已删除）', 'P5 接入', 'avoid'],
 ];
