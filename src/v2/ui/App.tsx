@@ -625,6 +625,7 @@ export function App({
     flashcardFolders: flashcardFolderService,
     oralReviews: oralReviewService,
     taskRuns,
+    sourcePurge: sourcePurgeService,
   } = useServices();
 
   /**
@@ -4802,6 +4803,7 @@ interface PlanDraft {
       ) : page === 'sources' ? (
         <SourcesPage
           service={sourceService}
+          purge={sourcePurgeService}
           onOpenSource={(source) => {
             /*
              * 点资料行 = 打开原文。阅读器做出来之前这里跳的是整理页，

@@ -599,6 +599,22 @@
     background: color-mix(in srgb, var(--bad) 82%, white);
   }
 
+  /*
+   * 二次动作里那个「删得更多」的按钮（2026-11-30）。
+   *
+   * 描边而不是填充：一个框里两个填充的危险按钮，用户分不清哪个是默认动作。
+   * 但不能画成普通灰按钮 —— 它删的是知识点和题组，比主按钮更重，
+   * 颜色要让手指停一下（--bad 与主按钮同色，只降饱和的是面积不是色相）。
+   */
+  .set-modal__aside {
+    border-color: color-mix(in srgb, var(--bad) 45%, transparent);
+    color: var(--bad);
+  }
+
+  .set-modal__aside:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--bad) 12%, transparent);
+  }
+
   /* ---------- 窄屏：分类变顶部横向药丸 ---------- */
   @media (max-width: 760px) {
     .settings-layout {

@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Source } from '@/core/model.ts';
 import type { SourceService, ImportOutcome } from '@/core/sources.ts';
+import {
+  describeArtifactCounts,
+  hasArtifacts,
+  type SourceArtifactCounts,
+  type SourcePurgeService,
+} from '@/core/source-purge.ts';
 import { IconSources, IconUpload } from './icons.tsx';
 import { ConfirmDialog } from './dialog.tsx';
 import { disambiguateTitles } from '@/core/source-title.ts';
@@ -48,6 +54,13 @@ export interface SourcesPageProps {
   onOrganizeSource?: (source: Source) => void;
   /** 导入成功后通知上层刷新卡片池 */
   onImported?: () => void;
+  /**
+   * 删资料时清「关联产物」的服务（2026-11-30，用户要求两个选择按钮）。
+   *
+   * 可选：拿不到时确认框只给「删除」一个按钮，与改之前一样 ——
+   * 不摆一个点了必然失败的第二个按钮（仓库纪律：不做假开关）。
+   */
+  purge?: SourcePurgeService;
 }
 
 export function SourcesPage({
@@ -56,6 +69,7 @@ export function SourcesPage({
   onOpenSourceAtPage,
   onOrganizeSource,
   onImported,
+  purge,
 }: SourcesPageProps) {
   const [tab, setTab] = useState<Tab>('file');
   const [sources, setSources] = useState<Source[] | null>(null);
@@ -83,6 +97,14 @@ export function SourcesPage({
   const [pasteTitle, setPasteTitle] = useState('');
   /** 待删除的资料。二级确认框由它驱动，删完清空。 */
   const [deleting, setDeleting] = useState<Source | null>(null);
+  /**
+   * 「连关联产物一起删」会删掉多少东西（2026-11-30）。
+   *
+   * 打开确认框时数一遍，把数字写进按钮与说明 —— 「一并删除」这种操作
+   * 必须让人看见代价再点。`null` = 还没数出来/没数成：那时不出现第二个
+   * 按钮，因为一个说不出会删多少的按钮，比没有这个按钮更危险。
+   */
+  const [artifactCounts, setArtifactCounts] = useState<SourceArtifactCounts | null>(null);
   /**
    * 正在改名的那份资料（2026-11-13 傍晚，用户要求）。
    *
@@ -227,11 +249,37 @@ export function SourcesPage({
   }
 
   /**
+   * 打开确认框时先数一遍「由它整理出的东西」（2026-11-30）。
+   *
+   * 数不出来（存储异常）就让第二个按钮不出现：宁可少一个选项，
+   * 也不要让用户点一个「不知道会删多少」的按钮。
+   */
+  useEffect(() => {
+    if (!deleting || !purge) {
+      setArtifactCounts(null);
+      return;
+    }
+    let cancelled = false;
+    setArtifactCounts(null);
+    purge
+      .count(deleting.id)
+      .then((counts) => {
+        if (!cancelled) setArtifactCounts(counts);
+      })
+      .catch(() => {
+        if (!cancelled) setArtifactCounts(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [deleting, purge]);
+
+  /**
    * 删除一份资料。
    *
    * 用 SourceService.remove() —— 它会级联删掉段、原始字节、手写注释，
    * 但**不会**删由这份资料整理出来的知识点、题组、题目与复习记录
-   * （这些是「改数据模型/删除语义」的岔路，本轮不动）。
+   * （那是第二条按钮的事，见下面的 confirmPurge）。
    * 所以确认框里必须把「哪些会一起删、哪些会留下孤儿」讲清楚，
    * 不能只写一句「确定删除吗」。
    */
@@ -239,11 +287,34 @@ export function SourcesPage({
     if (!deleting) return;
     await service.remove(deleting.id);
     setDeleting(null);
+    setArtifactCounts(null);
     setResults(null);
     setError(null);
     await load();
     onImported?.();
   }, [deleting, service, load, onImported]);
+
+  /**
+   * 删除资料，并把它派生出来的一切一起清掉（2026-11-30，用户要求）。
+   *
+   * 两步走而不是一个事务：资料先删（它自己能进回收站，还可以还原），
+   * 再清派生记录。中途失败时最坏是「资料没了、知识点还在」——
+   * 那正是改之前的行为，用户看得懂、也能再点一次；反过来
+   * 「知识点没了、资料还在」才会让人以为整理白做了。
+   *
+   * 派生记录**永久删除**、不进回收站，原因见 core/source-purge.ts 顶部。
+   */
+  const confirmPurge = useCallback(async () => {
+    if (!deleting || !purge) return;
+    await service.remove(deleting.id);
+    await purge.purge(deleting.id);
+    setDeleting(null);
+    setArtifactCounts(null);
+    setResults(null);
+    setError(null);
+    await load();
+    onImported?.();
+  }, [deleting, purge, service, load, onImported]);
 
   /** 导入文件（拖放与选择共用） */
   const importFiles = useCallback(
@@ -765,13 +836,46 @@ export function SourcesPage({
         <ConfirmDialog
           title={`删除「${deleting.title}」？`}
           description="这份资料的正文、原始文件与手写批注会一起删掉，不能撤销。"
-          confirmLabel="删除"
+          confirmLabel="只删资料"
+          /*
+           * 第二个动作只在「数得出来、而且真的有东西可删」时给。
+           * 一份没整理过的资料，两个按钮做的是同一件事 —— 多给一个
+           * 只会让人犹豫「这两个有什么区别」，所以干脆不给。
+           */
+          secondaryAction={
+            purge && artifactCounts && hasArtifacts(artifactCounts)
+              ? {
+                  label: '连关联产物一起删',
+                  busyLabel: '正在删关联产物…',
+                  onAction: confirmPurge,
+                }
+              : undefined
+          }
           onConfirm={confirmDelete}
-          onClose={() => setDeleting(null)}
+          onClose={() => {
+            setDeleting(null);
+            setArtifactCounts(null);
+          }}
         >
           <p className="set-hint" style={{ marginTop: 0 }}>
-            注意：由它整理出的知识点、题组、题目和复习记录不会删（它们还在库里，
-            但已经点不回原文）。要清掉这些，得先删对应的题组或重新整理。
+            {purge ? (
+              artifactCounts === null ? (
+                <>正在统计由它整理出的东西…</>
+              ) : hasArtifacts(artifactCounts) ? (
+                <>
+                  由它整理出的 {describeArtifactCounts(artifactCounts)} 默认会
+                  <strong>留下</strong>（它们还在库里，但已经点不回原文）。要一起清掉，
+                  点「连关联产物一起删」—— 那一步会永久删除这些记录，不进回收站，也不能撤销。
+                </>
+              ) : (
+                <>它还没有整理出知识点、题组或闪卡 —— 只删资料就够了，没有别的要清。</>
+              )
+            ) : (
+              <>
+                注意：由它整理出的知识点、题组、题目和复习记录不会删（它们还在库里，
+                但已经点不回原文）。要清掉这些，得先删对应的题组或重新整理。
+              </>
+            )}
           </p>
         </ConfirmDialog>
       ) : null}

@@ -10,6 +10,7 @@ import { TaskRunService } from '@/core/task-run-service.ts';
 import { CloudJobService } from '@/core/mineru/cloud-jobs.ts';
 import { ResourceService } from '@/core/resource-service.ts';
 import { FlashcardFolderService } from '@/core/flashcard-folder-service.ts';
+import { SourcePurgeService } from '@/core/source-purge.ts';
 import { DeckService } from '@/core/questions/service.ts';
 import { SlideService } from '@/core/slides/service.ts';
 import { UsageService } from '@/core/usage.ts';
@@ -113,6 +114,14 @@ function Bootstrap() {
     const resources = new ResourceService(library);
     /* 闪卡文件夹（2026-11-23）：用户自组织的分类，存 settings.flashcardFolders */
     const flashcardFolders = new FlashcardFolderService(library);
+    /*
+     * 删资料时清「关联产物」（2026-11-30，用户要求两个选择按钮）。
+     *
+     * 只读 storage：它要按 sourceId 扫知识点/题组/闪卡/笔记/PPT 等六个分区，
+     * 这些记录分别属于好几个服务，所以由它一处集中判断「什么算这份资料的产物」，
+     * 而不是让界面按分区自己猜（DEVELOPMENT.md：界面不直接碰 StorageAdapter）。
+     */
+    const sourcePurge = new SourcePurgeService(storage);
 
     library
       .init()
@@ -198,6 +207,7 @@ function Bootstrap() {
           taskRuns,
           resources,
           flashcardFolders,
+          sourcePurge,
           trash,
           env: detectEnv(),
         });

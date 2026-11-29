@@ -17,6 +17,7 @@ import type { TrashService } from '@/core/trash.ts';
 import type { TaskRunService } from '@/core/task-run-service.ts';
 import type { ResourceService } from '@/core/resource-service.ts';
 import type { FlashcardFolderService } from '@/core/flashcard-folder-service.ts';
+import type { SourcePurgeService } from '@/core/source-purge.ts';
 /**
  * 应用运行时上下文。
  *
@@ -91,6 +92,14 @@ export interface AppServices {
    * 纯存储服务，纯逻辑在 `v2/core/flashcard-folders.ts`。
    */
   flashcardFolders: FlashcardFolderService;
+  /**
+   * 删资料时清「关联产物」（2026-11-30，用户要求两个选择按钮）。
+   *
+   * 与 `sources.remove()` 分工：那个删资料本体（正文/原件/批注，会进回收站），
+   * 这个删由资料派生出来的知识点、题组、闪卡、笔记、PPT、复习记录（永久删）。
+   * 合成一个服务是因为「什么算这份资料的产物」只该有一处定义。
+   */
+  sourcePurge: SourcePurgeService;
   /** 运行环境：浏览器 / Electron 桌面端 / 测试 */
   env: 'web' | 'desktop' | 'test';
 }
