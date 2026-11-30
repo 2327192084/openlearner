@@ -272,6 +272,55 @@ async function main() {
       bridge.hasBridge === true && bridge.available === true,
       `available=${bridge.available}`,
     );
+
+    /*
+     * 资料删除的两个选项（0.41.2 起）：产物里也验一次。
+     *
+     * 这里只断言「按钮换成了「只删资料」、刚导入的资料没有第二个按钮」——
+     * 真要点下去删，得先造出知识点/题组那些产物，那是
+     * `verify-source-purge.cjs` 在源码树上干的事（那条路才验得干净）。
+     */
+    rec('侧栏能回到「资料」', (await nav(cdp, '资料')) === true);
+    const opened = await cdp.eval(`(() => {
+      const row = document.querySelector('.source-item');
+      const btn = row?.querySelector('.source-item__delete');
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`);
+    await sleep(1200);
+    const freshDialog = await cdp.eval(`(() => {
+      const box = document.querySelector('.set-modal__box');
+      if (!box) return { open: false };
+      const actions = [...box.querySelectorAll('.set-modal__actions button')].map((b) => (b.innerText || '').trim());
+      return {
+        open: true,
+        actions,
+        aside: (box.querySelector('.set-modal__aside')?.textContent || '').trim() || null,
+        hint: (box.querySelector('.set-hint')?.textContent || '').trim(),
+      };
+    })()`);
+    rec('产物里能打开删除确认框', opened === true && freshDialog.open === true);
+    rec(
+      '★ 产物里主按钮已经是「只删资料」（0.41.2 的新文案进了包）',
+      freshDialog.actions.includes('只删资料'),
+      JSON.stringify(freshDialog.actions),
+    );
+    rec(
+      '★ 刚导入、还没整理过的资料不摆第二个按钮（不做假开关）',
+      freshDialog.aside === null && freshDialog.actions.length === 2,
+      `aside=${freshDialog.aside} hint=${freshDialog.hint.slice(0, 30)}`,
+    );
+    await cdp.shot('packaged-03-delete-dialog.png');
+    const cancelled = await cdp.eval(`(() => {
+      const box = document.querySelector('.set-modal__box');
+      const btn = box ? [...box.querySelectorAll('.set-modal__actions button')].find((b) => (b.innerText || '').trim() === '取消') : null;
+      if (!btn) return false;
+      btn.click();
+      return true;
+    })()`);
+    await sleep(600);
+    rec('点「取消」后框关掉、资料还在', cancelled === true && (await cdp.eval(`document.querySelectorAll('.source-item').length`)) >= 1);
   } catch (err) {
     rec('脚本跑完', false, err instanceof Error ? err.message : String(err));
     exitCode = 1;
