@@ -113,7 +113,7 @@ export function SlideExport({ deck, onDeck }: SlideExportProps) {
 
         {onlyCover ? (
           <Notice tone="warning" title="只有封面页，导不出来">
-            现在这份大纲只有一页封面。先用上面的「末尾加页」加一页正文，或者回上一页从知识点重新生成。
+            现在这份大纲只有一页封面。先用上面的「末尾加页」加一页正文，或者回上一页从原文重新生成。
           </Notice>
         ) : null}
 

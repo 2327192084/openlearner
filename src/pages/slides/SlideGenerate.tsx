@@ -8,17 +8,17 @@ import { describeError, hintFrom } from './types.ts';
 import { useOutlineBackend } from './use-outline-backend.ts';
 
 /**
- * 生成大纲面板：选资料 → 勾选知识点 → 生成。
+ * 生成大纲面板：选资料（可限定页码范围）→ 读正文段落 → 生成。
  *
- * 为什么不做成「知识点页一键生成」：知识点页属于 P2，由别人负责，
- * 从那边硬塞一个入口会两边耦合。放在 PPT 页里做完整流程，知识点页不用改，
- * 而用户的心智模型也顺：我在 PPT 页想要 PPT，就在这一页选料。
+ * 为什么不从知识点生成：PPT 的要点与角标现在直接挂在**原文段落**上
+ * （`SlideCitation.segmentId` 指向 `sourceSegments` 的主键，页码由解析器保证），
+ * 不再经过「知识点」这一跳 —— 少一跳就少一处「定位失败」的可能。
+ * 知识点页有它自己的入口，把 PPT 的生成流程塞过去只会两边耦合。
  *
- * 两条硬规则：
- *  1. 只有 `anchorStatus === 'located'` 且真的带锚点的知识点才会进大纲——
- *     没有锚点就做不出角标，硬塞进去等于给用户一堆点不动的 `[n]`。
- *  2. 有多少条没定位、因此不会被选中，必须写在界面上。用户看到「已选 12 条」
- *     就以为全都用上了，这时候少掉的 8 条必须当场说清楚。
+ * 两条硬规矩：
+ *  1. 只有真的有正文的段落才进大纲（空段落排出来的页没有内容可读）。
+ *  2. 范围里一段正文都没有时必须当场说明「这份资料还没有正文，可能是扫描件」，
+ *     而不是生成一份空白 PPT 让用户自己去猜。
  */
 
 export interface SlideGenerateProps {
@@ -26,13 +26,12 @@ export interface SlideGenerateProps {
   onCancel: () => void;
 }
 
-/** 一条知识点能不能进大纲：已定位 + 至少一个锚点。 */
 /** 一段原文能不能进 PPT：有正文就行（页码由解析器保证） */
 export function isUsableSegment(segment: SourceSegment): boolean {
   return segment.text.trim().length > 0;
 }
 
-/** 按页码范围过滤，语义与知识点那一栏一致 */
+/** 按页码范围过滤，语义与资料解析页的页范围一致 */
 export function applyPageRange(
   segments: SourceSegment[],
   range: { from: number; to: number } | null,
@@ -234,10 +233,10 @@ export function SlideGenerate({ onCreated, onCancel }: SlideGenerateProps) {
       <div className="card__head">
         <div>
           <h3 className="card__title" id="sl-gen-title">
-            从知识点生成大纲
+            从资料原文生成大纲
           </h3>
           <p className="card__subtitle">
-            选一份资料，勾选要放进 PPT 的知识点。只有已定位到原文的知识点才会带上角标。
+            选一份资料（可以只做其中几页），AI 读这份资料的正文排出大纲；每条要点都标回它依据的原文页码。
           </p>
         </div>
       </div>
@@ -353,7 +352,7 @@ export function SlideGenerate({ onCreated, onCancel }: SlideGenerateProps) {
         </div>
 
         {pointsError ? (
-          <Notice tone="danger" title="读不到这份资料的知识点">
+          <Notice tone="danger" title="读不到这份资料的正文">
             {pointsError.message}
             <br />
             <strong>下一步：</strong>
@@ -436,7 +435,7 @@ export function SlideGenerate({ onCreated, onCancel }: SlideGenerateProps) {
             <div className="field__hint">
               {outlineBackend.activeNote}
               {outlineBackend.activeNote ? <br /> : null}
-              大纲由模型根据你选中的知识点重新组织，每条要点仍会标回它依据的原文页码。
+              大纲由模型按这份资料的正文重新组织，每条要点仍会标回它依据的原文页码。
             </div>
           </div>
         ) : null}

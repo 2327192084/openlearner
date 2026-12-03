@@ -336,12 +336,13 @@ async function main() {
         title: h2,
         placeholder: body.includes('这个页面还没做'),
         hasPanel: body.includes('生成学习 PPT 大纲') || body.includes('选一份资料'),
-        hasSourcesTab: [...document.querySelectorAll('button')].some((b) => (b.innerText || '').trim() === '资料'),
-        hasKnowledgeTab: [...document.querySelectorAll('button')].some((b) => (b.innerText || '').trim() === '知识点'),
+        // 0.41.4 起这一页不再摆 v1 的跨页 tab（资料/知识点），侧栏本来就有这两页。
+        hasNoCrossrefTabs: ![...document.querySelectorAll('.sl-tabs')].length,
+        hasGenerateButton: [...document.querySelectorAll('button')].some((b) => (b.innerText || '').trim() === '生成新 PPT'),
       };
     })()`);
     rec('★ 产物里的「生成 PPT」是那一页，不是占位（0.41.3 的入口进了包）', slides.title === '生成 PPT' && slides.placeholder === false, `title=${slides.title} 占位=${slides.placeholder}`);
-    rec('生成 PPT 页有「资料 / 知识点」两个 tab 且「资料」是按钮（不再依赖 react-router）', slides.hasSourcesTab === true && slides.hasKnowledgeTab === true, JSON.stringify(slides));
+    rec('生成 PPT 页不再摆 v1 的跨页 tab，且主按钮在（侧栏已有资料页）', slides.hasNoCrossrefTabs === true && slides.hasGenerateButton === true, JSON.stringify(slides));
     rec('生成 PPT 页摆出了生成面板（选资料 + 生成按钮）', slides.hasPanel === true);
     await cdp.shot('packaged-04-slides.png');
   } catch (err) {

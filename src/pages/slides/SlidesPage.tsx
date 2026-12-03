@@ -3,6 +3,7 @@ import type { SlideDeck } from '@/core/model.ts';
 import { useServices } from '@/app/services-context.ts';
 import { Badge, EmptyState, ErrorState, LoadingState, Notice } from '@/components/states.tsx';
 import '@/components/page.css';
+import '@/v2/ui/slides-page.css';
 import { SlideDetail } from './SlideDetail.tsx';
 import { SlideGenerate } from './SlideGenerate.tsx';
 import {
@@ -131,32 +132,12 @@ export function SlidesPage({
           </p>
         </div>
         <div className="page__head-side">
-          <Badge tone="ready">可用</Badge>
+          {/*
+           * 原来这里挂着一个 v1 的「可用」徽标。v2 的其他页都不摆这种开发期的状态牌 ——
+           * 能进来的页面就是能用的，挂个绿色「可用」反而像在给自己打分。
+           */}
         </div>
       </header>
-
-      {/* 两个入口：这里就是「学习 PPT」这一栏，另一栏回资料库/知识点去选料 */}
-      <nav className="sl-tabs" aria-label="课件与学习 PPT">
-        <span className="sl-tabs__item sl-tabs__item--active" aria-current="page">
-          学习 PPT（{decks.length}）
-        </span>
-        <button
-          type="button"
-          className="sl-tabs__item"
-          onClick={() => onGo?.('sources')}
-          disabled={!onGo}
-        >
-          资料
-        </button>
-        <button
-          type="button"
-          className="sl-tabs__item"
-          onClick={() => onGo?.('knowledge')}
-          disabled={!onGo}
-        >
-          知识点
-        </button>
-      </nav>
 
       {flash ? <Notice tone={flash.tone}>{flash.text}</Notice> : null}
 
@@ -190,19 +171,7 @@ export function SlidesPage({
               setView({ kind: 'detail', deckId: deck.id });
             }}
           />
-        ) : (
-          <div className="card sl-collapsed">
-            <div className="sl-collapsed__main">
-              <div className="sl-collapsed__title">想再做一份？</div>
-              <div className="sl-collapsed__desc">
-                选一份资料（可以只做其中几页），就能再生成一份大纲。定位到原文的要点会带上页码角标。
-              </div>
-            </div>
-            <button type="button" className="btn" onClick={expandGenerate}>
-              生成新 PPT
-            </button>
-          </div>
-        )}
+        ) : null}
       </div>
 
       <section className="page__stack">
@@ -214,16 +183,11 @@ export function SlidesPage({
               description="选一份资料（可以只做其中几页），就能生成一份可以改、可以导出 .pptx 的大纲。要点会带上原文页码，导出的 pptx 里也点得回教材。"
               actions={
                 <>
+                  <button type="button" className="btn btn--primary" onClick={expandGenerate}>
+                    开始生成
+                  </button>
                   <button type="button" className="btn" onClick={() => onGo?.('sources')} disabled={!onGo}>
                     去资料库
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn--ghost"
-                    onClick={() => onGo?.('knowledge')}
-                    disabled={!onGo}
-                  >
-                    去知识点
                   </button>
                 </>
               }

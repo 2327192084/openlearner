@@ -1,0 +1,388 @@
+/*
+ * 生成 PPT 页的 v2 皮肤。
+ *
+ * ## 为什么需要这一层
+ *
+ * 这一页原先属于 v1（`src/pages/slides/slides.css` + `@/styles/components.css`），
+ * 2026-12-03 把它接回 v2 界面入口后，它带着 v1 的令牌在跑：
+ *
+ *   v1：`--c-*` 一套浅色（页面 #f7f8fa 底、卡片白底、字 #1b1f26）
+ *   v2：深色书桌底 + 米黄纸卡（`--paper`）+ 浅色字（`--text`）
+ *
+ * 两套同时生效的结果就是用户截图里那样：深色页面底上浮着**白卡片**，
+ * 卡片里的字却是 v2 的浅色 —— 白字压白底，看不清；
+ * 页签因为从 `<a>` 改成了 `<button>`，连按下的灰底都露出来了。
+ *
+ * ## 做法
+ *
+ * 不重写 3400 行子页面，也不动 `slides.css` 的结构规则，只在这里做三件事：
+ *
+ *  1. 把这一页内部的 v1 令牌**重映射**成 v2 令牌（`.sl-page` 作用域内）；
+ *  2. 卡片换成设计系统里唯一的「实体」——`.paper` 那套纸面语言
+ *     （米黄底、纸墨色字、朱砂顶线、16px 圆角）；
+ *  3. 把 v1 的 `.btn*` / `.notice` / 空态按 v2 的 `btn-fill` / `btn-ghost` 的样子画。
+ *
+ * 纸卡里的字必须回到纸墨色 —— 所以 `.paper` 里再把 `--c-*` 映射回纸面色板。
+ * 少这一层就会出现「米黄纸上写浅灰字」。
+ */
+
+.sl-page {
+  /* ---- 页面级：v1 令牌 → v2 令牌 ---- */
+  --c-bg: transparent;
+  --c-surface: var(--bg-surface);
+  --c-surface-2: var(--bg-raised);
+  --c-border: var(--line);
+  --c-border-strong: var(--line-strong);
+
+  --c-text: var(--text);
+  --c-text-2: var(--text-dim);
+  --c-text-3: var(--text-muted);
+  --c-text-muted: var(--text-muted);
+
+  /* 主色：v1 的蓝在 v2 里没有对应物，全套设计只有一种强调色（朱砂） */
+  --c-primary: var(--accent-text);
+  --c-primary-hover: var(--accent-soft);
+  --c-primary-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+  --c-primary-weak: color-mix(in srgb, var(--accent) 14%, transparent);
+
+  --c-success: var(--ok);
+  --c-success-soft: color-mix(in srgb, var(--ok) 14%, transparent);
+  --c-warning: var(--warn);
+  --c-warning-soft: color-mix(in srgb, var(--warn) 14%, transparent);
+  --c-danger: var(--bad);
+  --c-danger-soft: color-mix(in srgb, var(--bad) 14%, transparent);
+
+  --radius-lg: var(--radius-card);
+
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  /* 与「资料」页同宽：它们都是列表页，宽度不一致会显得是两张不同的页面 */
+  max-width: var(--page-max);
+  color: var(--text);
+}
+
+/* `.page` 是 v1 的排版壳（字号/间距），这里让它跟 v2 的节奏一致 */
+.sl-page.page {
+  gap: var(--space-5);
+  padding-bottom: var(--space-7);
+}
+
+.sl-page .page__title {
+  font-size: var(--fs-2xl);
+  font-weight: 550;
+  color: var(--text);
+}
+
+.sl-page .page__summary {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+}
+
+.sl-page .page__section-title {
+  font-size: var(--fs-lg);
+  font-weight: 550;
+  color: var(--text);
+}
+
+/* ---------- 卡片：换成纸 ---------- */
+
+.sl-page .card {
+  background: var(--paper);
+  color: var(--paper-ink);
+  border: none;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+
+  /* 纸面上的字：纸墨色，不是书桌前的浅色字 */
+  --c-text: var(--paper-ink);
+  --c-text-2: var(--paper-dim);
+  --c-text-3: var(--paper-dim);
+  --c-text-muted: var(--paper-dim);
+  --c-border: var(--paper-rule);
+  --c-border-strong: color-mix(in srgb, var(--paper-ink) 22%, transparent);
+  --c-surface: var(--paper);
+  --c-surface-2: color-mix(in srgb, var(--paper-ink) 4%, var(--paper));
+  --c-primary: var(--accent);
+  --c-primary-hover: var(--accent);
+  --c-primary-soft: color-mix(in srgb, var(--accent) 12%, var(--paper));
+  --c-primary-weak: color-mix(in srgb, var(--accent) 10%, var(--paper));
+  --c-success: #1f7a54;
+  --c-success-soft: color-mix(in srgb, #1f7a54 12%, var(--paper));
+  --c-warning: #8a5a08;
+  --c-warning-soft: color-mix(in srgb, #8a5a08 14%, var(--paper));
+  --c-danger: #a8321f;
+  --c-danger-soft: color-mix(in srgb, #a8321f 12%, var(--paper));
+}
+
+/* 列表行是一张张倒扣着的卡：不要每张都顶一条朱砂线，会吵 */
+.sl-page .sl-row {
+  border-radius: var(--radius-card);
+}
+
+/* ---------- 按钮：v2 的两种按钮 ---------- */
+
+.sl-page .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 8px var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.sl-page .btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.sl-page .btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.sl-page .btn--primary {
+  border: none;
+  padding: 10px var(--space-5);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: var(--fs-md);
+  font-weight: 550;
+}
+
+.sl-page .btn--primary:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.sl-page .btn--primary:disabled {
+  background: var(--bg-raised);
+  color: var(--text-faint);
+  opacity: 1;
+}
+
+.sl-page .btn--danger {
+  border-color: color-mix(in srgb, var(--bad) 45%, transparent);
+  color: var(--bad);
+}
+
+.sl-page .btn--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  color: var(--bad);
+}
+
+/* 纸卡里的按钮：底色是纸，描边与字色都回到纸面色板 */
+.sl-page .card .btn {
+  border-color: color-mix(in srgb, var(--paper-ink) 22%, transparent);
+  color: var(--paper-ink);
+}
+
+.sl-page .card .btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--paper-ink) 7%, transparent);
+  color: var(--paper-ink);
+}
+
+.sl-page .card .btn--primary {
+  border: none;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.sl-page .card .btn--danger {
+  border-color: color-mix(in srgb, #a8321f 40%, transparent);
+  color: #a8321f;
+}
+
+/* ---------- 页签 ---------- */
+
+/*
+ * 页签原来是 `<a>`（v1 用 react-router 跳路由），接回 v2 后改成了 `<button>`。
+ * 只写 `a.sl-tabs__item:hover` 的话，按钮会带着浏览器默认的灰底与边框 ——
+ * 截图里那两个灰方块就是它。这里把按钮的默认外观整个抹掉，只留下划线那一套。
+ */
+.sl-page .sl-tabs__item {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  margin-bottom: -1px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.sl-page button.sl-tabs__item:hover:not(:disabled),
+.sl-page a.sl-tabs__item:hover {
+  color: var(--text);
+  border-bottom-color: var(--line-strong);
+  text-decoration: none;
+}
+
+.sl-page .sl-tabs__item:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.sl-page .sl-tabs__item--active {
+  color: var(--text);
+  font-weight: 550;
+  border-bottom-color: var(--accent);
+}
+
+.sl-page .sl-tabs {
+  border-bottom: 1px solid var(--line);
+}
+
+/* ---------- 徽标（大纲 / 已定稿 / 导出后改过） ---------- */
+
+.sl-page .badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.sl-page .badge--ready {
+  border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  color: var(--ok);
+}
+
+.sl-page .badge--danger {
+  border-color: color-mix(in srgb, var(--bad) 40%, transparent);
+  background: color-mix(in srgb, var(--bad) 12%, transparent);
+  color: var(--bad);
+}
+
+/* 纸卡上的徽标（大纲状态就长在卡片标题行里） */
+.sl-page .card .badge {
+  border-color: color-mix(in srgb, var(--paper-ink) 18%, transparent);
+  background: color-mix(in srgb, var(--paper-ink) 6%, transparent);
+  color: var(--paper-dim);
+}
+
+.sl-page .card .badge--ready {
+  border-color: color-mix(in srgb, #1f7a54 40%, transparent);
+  background: color-mix(in srgb, #1f7a54 12%, transparent);
+  color: #1f7a54;
+}
+
+.sl-page .card .badge--danger {
+  border-color: color-mix(in srgb, #a8321f 40%, transparent);
+  background: color-mix(in srgb, #a8321f 12%, transparent);
+  color: #a8321f;
+}
+
+/* ---------- 大纲左栏的页列表：选中态用 v2 的「朱砂左边线 + 深底」 ---------- */
+
+/*
+ * v1 的选中态是「主色淡底 + 主色描边」。在 v2 的深色书桌上，
+ * 主色淡底换算出来是一块发灰的褐色，压着浅色字既脏又看不清。
+ * v2 自己的选中样式是 `--bg-selected` + 朱砂竖条（见其他列表页），照它来。
+ */
+.sl-page .sl-outline__page:hover {
+  background: var(--bg-hover);
+}
+
+.sl-page .sl-outline__page--active {
+  background: var(--bg-selected);
+  border-color: transparent;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.sl-page .sl-outline__page--active .sl-outline__page-title {
+  color: var(--text);
+  font-weight: 550;
+}
+
+/* ---------- 提示条与空态（v1 通用组件，按 v2 面板画） ---------- */
+
+.sl-page .notice {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-surface);
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+}
+
+.sl-page .notice--info {
+  border-color: color-mix(in srgb, var(--info) 40%, transparent);
+  background: color-mix(in srgb, var(--info) 10%, var(--bg-surface));
+}
+
+.sl-page .notice--warning {
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  background: color-mix(in srgb, var(--warn) 10%, var(--bg-surface));
+}
+
+.sl-page .notice--danger {
+  border-color: color-mix(in srgb, var(--bad) 40%, transparent);
+  background: color-mix(in srgb, var(--bad) 10%, var(--bg-surface));
+}
+
+.sl-page .notice__title {
+  color: var(--text);
+}
+
+.sl-page .empty__title {
+  color: var(--text);
+  font-size: var(--fs-lg);
+}
+
+.sl-page .empty__desc {
+  color: var(--text-muted);
+  max-width: 60ch;
+  line-height: var(--lh-body);
+}
+
+/* ---------- 表格/输入等通用件：跟随 v2 令牌 ---------- */
+
+.sl-page .input,
+.sl-page .select,
+.sl-page .textarea {
+  background: var(--bg-sunken);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+}
+
+.sl-page .input:focus,
+.sl-page .select:focus,
+.sl-page .textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--ring);
+}
+
+/*
+ * 纸卡里的输入框：沿用 v2 已经定下的「深色田字格」——`--bg-canvas` 底 + `--line` 边。
+ * 不要把输入框刷成白底：仓库里纸卡上的输入（`.notebox__input`、`.gen-input`）都是深底，
+ * 白底会在米黄纸上浮成一块与别处不一样的贴纸。
+ */
+.sl-page .card .input,
+.sl-page .card .select,
+.sl-page .card .textarea {
+  background: var(--bg-canvas);
+  border-color: var(--line);
+  color: var(--text);
+}

@@ -492,7 +492,7 @@ function PageEditor({
               onPatchSubtitle(next);
             }}
           />
-          <div className="field__hint">留空则不显示副标题。封面副标题默认是「资料名 · N 个知识点」。</div>
+          <div className="field__hint">留空则不显示副标题。封面副标题默认是「资料名 · N 页」。</div>
         </div>
       ) : (
         <div className="field">
@@ -667,7 +667,7 @@ function PageEditor({
             </button>
           </div>
           <div className="field__hint">
-            新加的要点没有角标：它只是文字，还没有对应的原文位置。要带角标，得从知识点生成。
+            新加的要点没有角标：它只是文字，还没有对应的原文位置。要带角标，得从原文那一页生成。
           </div>
         </div>
       ) : page.layout === 'sources' ? (

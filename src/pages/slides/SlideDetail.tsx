@@ -237,7 +237,7 @@ export function SlideDetail({ deckId, onBack, onChanged }: SlideDetailProps) {
   const figures = figurePageCount(current);
 
   return (
-    <div className="page page__stack sl-detail">
+    <div className="page page__stack sl-page sl-detail">
       <div className="sl-detail__topbar">
         <button type="button" className="btn btn--ghost btn--sm" onClick={onBack}>
           ← 返回 PPT 列表
@@ -306,8 +306,9 @@ export function SlideDetail({ deckId, onBack, onChanged }: SlideDetailProps) {
 
       {noCitation > 0 ? (
         <Notice tone="warning" title={`${noCitation} 条要点没有出处`}>
-          这些知识点没有定位到原文，导出的 PPT 里它们不会带角标，学生点不回原文。
-          想要它们也能点，去「知识点」页把位置补上，然后重新生成一份大纲。
+          这些要点是生成时没在原文里找到对应位置（也可能是后来手工加的），
+          导出的 PPT 里它们不会带角标，学生点不回原文。
+          想要它们也能点，把这一条删掉、用「在页后加页」从原文那一页重新生成一条。
         </Notice>
       ) : null}
 
