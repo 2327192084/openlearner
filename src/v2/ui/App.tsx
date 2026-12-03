@@ -94,6 +94,7 @@ import { BoardPage } from './BoardPage.tsx';
 import { FocusPage } from './FocusPage.tsx';
 import { badgeCounts, resolvePool } from './data-sync.ts';
 import { downloadBlob } from '@/pages/slides/download.ts';
+import { SlidesPage } from '@/pages/slides/SlidesPage.tsx';
 import type { PracticeStart } from './PracticePage.tsx';
 import { SourcesPage } from './SourcesPage.tsx';
 import { DecksPage } from './DecksPage.tsx';
@@ -5025,6 +5026,16 @@ interface PlanDraft {
             await loadAnswerRows();
           }}
         />
+      ) : page === 'slides' ? (
+        /*
+         * 生成 PPT（2026-12-03 接回）。
+         *
+         * 这一页一直是 v1 的组件（`src/pages/slides/SlidesPage.tsx`），
+         * 换 v2 壳时没进注册表，用户点遍侧栏也找不到，于是被当成「没做」。
+         * 接回来的做法是纯接线：页面组件只把 react-router 的 `Link`
+         * 换成注入的 `onGo`，功能一行没改。
+         */
+        <SlidesPage onGo={(target) => goPage(target)} />
       ) : page === 'settings' ? (
         <SettingsPage onChanged={() => void refreshShellState()} />
       ) : page === 'trash' ? (
@@ -5353,6 +5364,7 @@ function Placeholder({ page, onBack }: { page: PageId; onBack: () => void }) {
     skeleton: '知识骨架',
     organize: '整理知识点',
     parse: '文档解析',
+    slides: '生成 PPT',
     reader: '阅读原文',
     practice: '做题中',
     guide: '功能导览',

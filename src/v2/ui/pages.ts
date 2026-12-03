@@ -13,6 +13,7 @@ import {
   IconSearch,
   IconSettings,
   IconSkeleton,
+  IconSlides,
   IconSources,
   IconStats,
   IconTasks,
@@ -47,6 +48,7 @@ export type PageId =
    * 「还没有正文」时显示 —— 解析过一次之后就再也找不到入口。
    */
   | 'parse'
+  | 'slides'
   | 'generate'
   | 'decks'
   | 'tasks'
@@ -439,6 +441,30 @@ export const PAGES: PageDef[] = [
      * 以后真做了自检，再把措辞改回去 —— 那时它才是真的。
      */
     purpose: '按资料与章节摊开全部知识点，看认知层级分布、哪一层还薄、哪些章节还没出题',
+    group: 'prep',
+    show: true,
+    ready: true,
+  },
+  {
+    /*
+     * 生成 PPT（2026-12-03 接回）。
+     *
+     * 用户原话：「ai 生成 PPT 功能我在使用时没有找到入口，检查一下是不是
+     * 真的做了」，随后确认「接回来，接在阶段性与课程准备那一栏底下」。
+     *
+     * 事实：这一页在 v1 界面里是完整的（`src/pages/slides/*`，4144 行，
+     * 核心 `src/core/slides/*` 带 12 个测试文件），但 2026-11 换 v2 壳时
+     * 页面注册表只搬了一部分，`slides` 没搬过来 —— 于是功能在、入口没了。
+     * 现在补回注册表与 App 分支，页面组件本身不动（只去掉对 react-router
+     * `Link` 的依赖，因为 v2 不跑在 Router 里）。
+     *
+     * 放「准备」组：做一份课件是一次性的产物，不是每天要做的事。
+     */
+    id: 'slides',
+    label: '生成 PPT',
+    title: '生成 PPT',
+    icon: IconSlides,
+    purpose: '从资料原文生成可编辑的 .pptx：先出大纲，再改、再导出',
     group: 'prep',
     show: true,
     ready: true,

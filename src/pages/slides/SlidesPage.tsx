@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
 import type { SlideDeck } from '@/core/model.ts';
 import { useServices } from '@/app/services-context.ts';
 import { Badge, EmptyState, ErrorState, LoadingState, Notice } from '@/components/states.tsx';
+import '@/components/page.css';
 import { SlideDetail } from './SlideDetail.tsx';
 import { SlideGenerate } from './SlideGenerate.tsx';
 import {
@@ -31,7 +31,16 @@ import './slides.css';
 
 type View = { kind: 'list' } | { kind: 'detail'; deckId: string };
 
-export function SlidesPage() {
+/**
+ * @param onGo 去别的页（资料 / 知识库）。v1 用 react-router 的 `Link` 跳，
+ *   v2 不跑在 Router 里、`Link` 会直接抛错，所以改成回调注入；
+ *   不传时按钮禁用并说明，而不是留一个点了没反应的按钮。
+ */
+export function SlidesPage({
+  onGo,
+}: {
+  onGo?: (page: 'sources' | 'knowledge') => void;
+} = {}) {
   const { slides } = useServices();
   const [view, setView] = useState<View>({ kind: 'list' });
   const [decksState, setDecksState] = useState<Load<SlideDeck[]>>({ kind: 'loading' });
@@ -115,13 +124,13 @@ export function SlidesPage() {
     <div className="page page__stack sl-page">
       <header className="page__head">
         <div className="page__head-main">
-          <h2 className="page__title">学习 PPT</h2>
+          <h2 className="page__title">生成 PPT</h2>
           <p className="page__summary">
-            从知识点生成可编辑的幻灯片。每条要点都带着原文角标，讲课翻到哪一页都能点回教材。
+            选一份资料（可限定页码范围），AI 读原文出一份可编辑的大纲：封面 → 章节页 → 要点页 → 总结页。
+            每条要点带着原文页码，放映时能点回教材；确认大纲后再导出 .pptx。
           </p>
         </div>
         <div className="page__head-side">
-          <Badge tone="neutral">P4</Badge>
           <Badge tone="ready">可用</Badge>
         </div>
       </header>
@@ -131,12 +140,22 @@ export function SlidesPage() {
         <span className="sl-tabs__item sl-tabs__item--active" aria-current="page">
           学习 PPT（{decks.length}）
         </span>
-        <Link className="sl-tabs__item" to="/sources">
-          课件 / 讲义
-        </Link>
-        <Link className="sl-tabs__item" to="/knowledge">
+        <button
+          type="button"
+          className="sl-tabs__item"
+          onClick={() => onGo?.('sources')}
+          disabled={!onGo}
+        >
+          资料
+        </button>
+        <button
+          type="button"
+          className="sl-tabs__item"
+          onClick={() => onGo?.('knowledge')}
+          disabled={!onGo}
+        >
           知识点
-        </Link>
+        </button>
       </nav>
 
       {flash ? <Notice tone={flash.tone}>{flash.text}</Notice> : null}
@@ -176,7 +195,7 @@ export function SlidesPage() {
             <div className="sl-collapsed__main">
               <div className="sl-collapsed__title">想再做一份？</div>
               <div className="sl-collapsed__desc">
-                选一份资料、勾选知识点，就能再生成一份大纲。只有定位到原文的知识点会带角标。
+                选一份资料（可以只做其中几页），就能再生成一份大纲。定位到原文的要点会带上页码角标。
               </div>
             </div>
             <button type="button" className="btn" onClick={expandGenerate}>
@@ -192,15 +211,20 @@ export function SlidesPage() {
           <div className="card">
             <EmptyState
               title="还没有学习 PPT"
-              description="选一份资料、勾选里面的知识点，就能生成一份可以改、可以导出 .pptx 的大纲。知识点得先定位到原文，导出的角标才点得回教材。"
+              description="选一份资料（可以只做其中几页），就能生成一份可以改、可以导出 .pptx 的大纲。要点会带上原文页码，导出的 pptx 里也点得回教材。"
               actions={
                 <>
-                  <Link className="btn" to="/sources">
+                  <button type="button" className="btn" onClick={() => onGo?.('sources')} disabled={!onGo}>
                     去资料库
-                  </Link>
-                  <Link className="btn btn--ghost" to="/knowledge">
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn--ghost"
+                    onClick={() => onGo?.('knowledge')}
+                    disabled={!onGo}
+                  >
                     去知识点
-                  </Link>
+                  </button>
                 </>
               }
             />
