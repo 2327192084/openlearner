@@ -338,7 +338,8 @@ async function main() {
         hasPanel: body.includes('生成学习 PPT 大纲') || body.includes('选一份资料'),
         // 0.41.4 起这一页不再摆 v1 的跨页 tab（资料/知识点），侧栏本来就有这两页。
         hasNoCrossrefTabs: ![...document.querySelectorAll('.sl-tabs')].length,
-        hasGenerateButton: [...document.querySelectorAll('button')].some((b) => (b.innerText || '').trim() === '生成新 PPT'),
+        // 生成面板默认是开的，此时主按钮是「收起生成面板」——两种都算这条路通了。
+        hasGenerateButton: [...document.querySelectorAll('button')].some((b) => ['生成新 PPT', '收起生成面板'].includes((b.innerText || '').trim())),
       };
     })()`);
     rec('★ 产物里的「生成 PPT」是那一页，不是占位（0.41.3 的入口进了包）', slides.title === '生成 PPT' && slides.placeholder === false, `title=${slides.title} 占位=${slides.placeholder}`);
