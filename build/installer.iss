@@ -21,7 +21,7 @@
 ;
 ; ## 编译方式
 ;
-;   ISCC.exe /DVERSION=0.41.2 installer.iss
+;   ISCC.exe /DVERSION=0.41.3 installer.iss
 ; （SOURCE_DIR 缺省 release\win-unpacked；版本号与 package.json 保持同值，
 ;  由 scripts/build-innosetup.cjs 自动传入。）
 
@@ -31,7 +31,7 @@
 #define MyAppId "com.openleaner.app"
 
 #ifndef VERSION
-  #define VERSION "0.41.2"
+  #define VERSION "0.41.3"
 #endif
 
 #ifndef SOURCE_DIR

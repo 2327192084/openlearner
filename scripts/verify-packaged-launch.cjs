@@ -321,6 +321,29 @@ async function main() {
     })()`);
     await sleep(600);
     rec('点「取消」后框关掉、资料还在', cancelled === true && (await cdp.eval(`document.querySelectorAll('.source-item').length`)) >= 1);
+
+    /*
+     * 生成 PPT（0.41.3）：功能一直有，但换 v2 壳时没进导航注册表 ——
+     * 用户点遍侧栏也找不到，只能来问「是不是没做」。这条闸门盯入口本身。
+     */
+    rec('侧栏能进「生成 PPT」', (await nav(cdp, '生成 PPT')) === true);
+    const slides = await cdp.eval(`(async () => {
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      await sleep(500);
+      const h2 = (document.querySelector('.page__head h2')?.innerText || document.querySelector('.page__head h1')?.innerText || '').trim();
+      const body = (document.body.innerText || '');
+      return {
+        title: h2,
+        placeholder: body.includes('这个页面还没做'),
+        hasPanel: body.includes('生成学习 PPT 大纲') || body.includes('选一份资料'),
+        hasSourcesTab: [...document.querySelectorAll('button')].some((b) => (b.innerText || '').trim() === '资料'),
+        hasKnowledgeTab: [...document.querySelectorAll('button')].some((b) => (b.innerText || '').trim() === '知识点'),
+      };
+    })()`);
+    rec('★ 产物里的「生成 PPT」是那一页，不是占位（0.41.3 的入口进了包）', slides.title === '生成 PPT' && slides.placeholder === false, `title=${slides.title} 占位=${slides.placeholder}`);
+    rec('生成 PPT 页有「资料 / 知识点」两个 tab 且「资料」是按钮（不再依赖 react-router）', slides.hasSourcesTab === true && slides.hasKnowledgeTab === true, JSON.stringify(slides));
+    rec('生成 PPT 页摆出了生成面板（选资料 + 生成按钮）', slides.hasPanel === true);
+    await cdp.shot('packaged-04-slides.png');
   } catch (err) {
     rec('脚本跑完', false, err instanceof Error ? err.message : String(err));
     exitCode = 1;
