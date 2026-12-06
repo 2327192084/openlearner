@@ -528,7 +528,8 @@
   .scrim {
     position: fixed;
     inset: 0;
-    background: #00000080;
+    /* 用主题底色压暗，而不是纯黑：靛青/藤紫主题上纯黑会发灰 */
+    background: color-mix(in srgb, var(--bg-canvas) 72%, transparent);
     z-index: 39;
     border: none;
     padding: 0;
@@ -590,7 +591,7 @@
 .topbar__back:hover {
   color: var(--text);
   border-color: var(--line);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--wash-2, rgba(255, 255, 255, 0.04));
 }
 
 .topbar__back:focus-visible {
@@ -617,7 +618,8 @@
   padding: 0 5px;
   border-radius: 999px;
   background: var(--c-warn, #e0a03b);
-  color: #1a1a1a;
+  /* 琥珀底上的深字：跟着主题的「墨」走，五个主题都够黑 */
+  color: var(--bg-canvas);
   font-size: 11px;
   font-weight: 700;
   line-height: 18px;

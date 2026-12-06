@@ -467,7 +467,7 @@
     padding: var(--space-3);
     border: 1px solid color-mix(in srgb, var(--paper-ink) 20%, transparent);
     border-radius: var(--radius-sm);
-    background: color-mix(in srgb, #fff 55%, transparent);
+    background: color-mix(in srgb, var(--paper) 55%, transparent);
     color: var(--paper-ink);
     font: inherit;
     font-size: var(--fs-lg);

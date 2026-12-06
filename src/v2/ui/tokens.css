@@ -20,22 +20,31 @@
   .app,
   .seat {
     /* ---- 深色（默认主题）---- */
-    --bg-canvas: #161412;
-    --bg-sunken: #110f0d;
-    --bg-surface: #1e1b18;
-    --bg-raised: #26231f;
-    --bg-hover: #fff1dc0b;
-    --bg-selected: #292623;
+    --bg-canvas: #121614;
+    --bg-sunken: #0e1211;
+    --bg-surface: #1a1f1c;
+    --bg-raised: #222925;
+    --bg-hover: #ecf0ea0b;
+    --bg-selected: #252d28;
 
-    --line-soft: #f5e6cf12;
-    --line: #332f2a;
-    --line-strong: #4a443c;
+    --line-soft: #ecf0ea12;
+    --line: #303a34;
+    --line-strong: #47544c;
 
-    --text: #efe9df;
-    --text-dim: #c5bdb1;
-    --text-muted: #a59d91;
-    --text-faint: #958e84;
-    --decor-faint: #6f685e;
+    --text: #ecf0ea;
+    --text-dim: #bfc7bd;
+    --text-muted: #9aa79c;
+    --text-faint: #8c9a8f;
+    --decor-faint: #69766c;
+
+    /*
+     * 中性覆盖层：替代各处写死的 rgba(255,255,255,…)。
+     * 写死在冷色主题（靛青/藤紫）上会发黄，所以按主题墨色取 2% / 4% / 7%。
+     * 不参与对比度：它们只是把底「提亮一点点」。
+     */
+    --wash-1: #ecf0ea05;
+    --wash-2: #ecf0ea0a;
+    --wash-3: #ecf0ea12;
 
     /*
      * 强调色：主操作与进度专用。
@@ -43,8 +52,9 @@
      * 这里写的是**墨绿**（2026-12-06 起的产品默认主题色），不是朱砂。
      * 为什么不靠 `[data-accent]` 兜底：设置还没读出来时会渲染第一帧，
      * 那一帧必须已经是默认色，不能先闪一下别的颜色。
-     * 其余四套在文件末尾「主题色」块里覆盖这四个值；色值与文案的
-     * 单一来源是 `accent-theme.ts`，两处由 `accent-contrast.test.ts` 对齐。
+     * 其余四套在文件末尾「主题」块里连同桌面色、纸色一起覆盖；
+     * 色值的单一来源是 `accent-theme.ts` 的 THEMES，两处由
+     * `theme-contrast.test.ts` 对齐。
      */
     --accent: #2b6a4f;
     --accent-soft: #3d8a68;
@@ -57,11 +67,12 @@
     --bad: #d76c93;
     --info: #86a9c6;
 
-    /* 纸张：唯一的实体 */
-    --paper: #ece4d6;
-    --paper-ink: #201b15;
-    --paper-dim: #5d5448;
-    --paper-rule: #20160c14;
+    /* 纸张：仍是唯一的「实体」，但纸色随主题（材质）而变 */
+    --paper: #e9ecdf;
+    --paper-ink: #1b201b;
+    --paper-dim: #565f54;
+    --paper-rule: #1b201b14;
+    /* PDF 原文必须白底：扫描件的纸色不由主题决定 */
     --pdf-page: #fff;
 
     /* 圆角 */
@@ -241,62 +252,211 @@
   }
 
   /* ===================================================================
-   * 主题色（2026-12-06）
+   * 主题（2026-12-06）
    * ===================================================================
    *
-   * 换的是「批注笔的颜色」，不是整个界面：画布（暖黑书桌）、纸张（米黄卡）、
-   * 正文墨色都不动，只覆盖 accent 四个值。理由与色值来源见
-   * `src/v2/ui/accent-theme.ts` 顶部注释；两处由 `accent-contrast.test.ts` 对齐
-   * （改了一边忘了另一边会红）。
+   * 一套主题 = 书桌 + 墨 + 纸 + 批注笔，四层一起换：
    *
-   * 默认主题（墨绿）写在基础块里，这里也写一份显式的 ——
-   * 好处是「五个 id 在 CSS 里都有一块」这条不变量成立，测试能逐个比对，
-   * 不用给默认值开特例。
+   *   --bg-*  / --line*  → 画布、侧栏、面板、输入框、弹层
+   *   --text*            → 桌面上的正文与次要文字
+   *   --paper*           → 纸卡与阅读面
+   *   --accent*          → 开始按钮、进度条、选中的那一行
    *
-   * ⚠️ 这几块**同时**作用于深色与浅色（写在两个块之后，优先级更高）。
-   * 目前浅色主题没有暴露给用户（`.app` 从不设 data-theme='light'），
-   * 所以没有为浅色单独调一套 accent-text 的深版本 —— 真要开放浅色时
-   * 必须补 `[data-theme='light'][data-accent='…']`，否则亮色文字压浅底不够看。
+   * 2026-12-06 之前这里只覆盖 accent 四个值（「只换批注笔」）。用户反馈
+   * 「点了像没反应，要整体一起变」，于是改成整套调色板。属性名仍是
+   * `data-accent`（改名要动 AppShell/探针/测试，收益为零）。
+   *
+   * 色值的单一来源是 `src/v2/ui/accent-theme.ts` 的 `THEMES`，
+   * 两处逐字段由 `theme-contrast.test.ts` 对齐（改一边忘另一边会红）。
+   *
+   * 默认主题（墨绿）同时写在基础块里 —— 「设置还没读出来」的第一帧
+   * 必须已经是它，不能先闪一下别的主题；这里也写一份显式的，
+   * 好处是「五个 id 在 CSS 里都有一块」这条不变量成立，测试能逐个比对。
+   *
+   * ⚠️ 这几块**同时**作用于深色与浅色，优先级高于前面的浅色块。
+   * 目前浅色没有暴露给用户（`.app` 从不设 data-theme='light'）。
+   * 真要开放浅色，必须再补 `[data-theme='light'][data-accent='…']` 一整套，
+   * 否则这些深色材质会压在浅底上。
    */
 
   .app[data-accent='ink-green'],
   .seat[data-accent='ink-green'] {
+    /* 书桌 */
+    --bg-canvas: #121614;
+    --bg-sunken: #0e1211;
+    --bg-surface: #1a1f1c;
+    --bg-raised: #222925;
+    --bg-selected: #252d28;
+    --bg-hover: #ecf0ea0b;
+    /* 描边 */
+    --line: #303a34;
+    --line-strong: #47544c;
+    --line-soft: #ecf0ea12;
+    /* 墨 */
+    --text: #ecf0ea;
+    --text-dim: #bfc7bd;
+    --text-muted: #9aa79c;
+    --text-faint: #8c9a8f;
+    --decor-faint: #69766c;
+    /* 纸 */
+    --paper: #e9ecdf;
+    --paper-ink: #1b201b;
+    --paper-dim: #565f54;
+    --paper-rule: #1b201b14;
+    /* 中性覆盖 */
+    --wash-1: #ecf0ea05;
+    --wash-2: #ecf0ea0a;
+    --wash-3: #ecf0ea12;
+    /* 批注笔 */
     --accent: #2b6a4f;
     --accent-soft: #3d8a68;
     --accent-ink: #f4faf6;
     --accent-text: #63c39a;
+    /* 青苔色的案头，米白里透着绿 */
   }
 
   .app[data-accent='vermilion'],
   .seat[data-accent='vermilion'] {
+    /* 书桌 */
+    --bg-canvas: #181211;
+    --bg-sunken: #130e0d;
+    --bg-surface: #211917;
+    --bg-raised: #2a201d;
+    --bg-selected: #2e2320;
+    --bg-hover: #f0e8e40b;
+    /* 描边 */
+    --line: #3c2f2b;
+    --line-strong: #55443e;
+    --line-soft: #f0e8e412;
+    /* 墨 */
+    --text: #f0e8e4;
+    --text-dim: #c9b9b2;
+    --text-muted: #a8968f;
+    --text-faint: #9a8a83;
+    --decor-faint: #77655e;
+    /* 纸 */
+    --paper: #f2e7dc;
+    --paper-ink: #241a15;
+    --paper-dim: #6b5750;
+    --paper-rule: #241a1514;
+    /* 中性覆盖 */
+    --wash-1: #f0e8e405;
+    --wash-2: #f0e8e40a;
+    --wash-3: #f0e8e412;
+    /* 批注笔 */
     --accent: #c93d22;
     --accent-soft: #ec6a4a;
     --accent-ink: #fff8f2;
     --accent-text: #ec6a4a;
+    /* 暖褐桌面配宣纸，红笔批注 */
   }
 
   .app[data-accent='indigo'],
   .seat[data-accent='indigo'] {
+    /* 书桌 */
+    --bg-canvas: #101418;
+    --bg-sunken: #0c1014;
+    --bg-surface: #171d24;
+    --bg-raised: #1e262e;
+    --bg-selected: #222b34;
+    --bg-hover: #e7ecf20b;
+    /* 描边 */
+    --line: #2b343e;
+    --line-strong: #3f4c5a;
+    --line-soft: #e7ecf212;
+    /* 墨 */
+    --text: #e7ecf2;
+    --text-dim: #b8c3cf;
+    --text-muted: #93a1b0;
+    --text-faint: #8794a3;
+    --decor-faint: #66737f;
+    /* 纸 */
+    --paper: #e6ebf1;
+    --paper-ink: #16202a;
+    --paper-dim: #4e5b68;
+    --paper-rule: #16202a14;
+    /* 中性覆盖 */
+    --wash-1: #e7ecf205;
+    --wash-2: #e7ecf20a;
+    --wash-3: #e7ecf212;
+    /* 批注笔 */
     --accent: #34548c;
     --accent-soft: #4a72b8;
     --accent-ink: #f5f8ff;
     --accent-text: #85aae8;
+    /* 冷蓝夜色配冷白纸 */
   }
 
   .app[data-accent='ochre'],
   .seat[data-accent='ochre'] {
+    /* 书桌 */
+    --bg-canvas: #171310;
+    --bg-sunken: #120f0b;
+    --bg-surface: #1f1a15;
+    --bg-raised: #28211a;
+    --bg-selected: #2c251d;
+    --bg-hover: #f0e8dc0b;
+    /* 描边 */
+    --line: #3a3128;
+    --line-strong: #524538;
+    --line-soft: #f0e8dc12;
+    /* 墨 */
+    --text: #f0e8dc;
+    --text-dim: #c8bca9;
+    --text-muted: #a49886;
+    --text-faint: #968a79;
+    --decor-faint: #75695a;
+    /* 纸 */
+    --paper: #e8dcc4;
+    --paper-ink: #241a10;
+    --paper-dim: #6a5a45;
+    --paper-rule: #241a1014;
+    /* 中性覆盖 */
+    --wash-1: #f0e8dc05;
+    --wash-2: #f0e8dc0a;
+    --wash-3: #f0e8dc12;
+    /* 批注笔 */
     --accent: #8a5a1f;
     --accent-soft: #b07a33;
     --accent-ink: #fff8ee;
     --accent-text: #d9a95e;
+    /* 牛皮纸与旧书桌 */
   }
 
   .app[data-accent='plum'],
   .seat[data-accent='plum'] {
+    /* 书桌 */
+    --bg-canvas: #141119;
+    --bg-sunken: #100d15;
+    --bg-surface: #1c1824;
+    --bg-raised: #241f2d;
+    --bg-selected: #2a2433;
+    --bg-hover: #ece8f20b;
+    /* 描边 */
+    --line: #332c40;
+    --line-strong: #4a405a;
+    --line-soft: #ece8f212;
+    /* 墨 */
+    --text: #ece8f2;
+    --text-dim: #c4bccc;
+    --text-muted: #a49aae;
+    --text-faint: #988da3;
+    --decor-faint: #726878;
+    /* 纸 */
+    --paper: #ebe4f0;
+    --paper-ink: #1e1826;
+    --paper-dim: #585065;
+    --paper-rule: #1e182614;
+    /* 中性覆盖 */
+    --wash-1: #ece8f205;
+    --wash-2: #ece8f20a;
+    --wash-3: #ece8f212;
+    /* 批注笔 */
     --accent: #6b4a7f;
     --accent-soft: #8f68a8;
     --accent-ink: #fdf8ff;
     --accent-text: #b992d0;
+    /* 紫灰暮色配淡紫纸 */
   }
 }
 

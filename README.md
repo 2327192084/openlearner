@@ -7,7 +7,7 @@
 不需要注册账号，也不上传任何东西到别人的服务器。
 Windows 桌面版（Electron）与浏览器版共用同一份代码。
 
-**当前版本 0.42.0** · [⬇️ 下载 Windows 安装包](https://github.com/2327192084/openlearner/releases/download/v0.42.0/OpenLeaner-0.42.0-setup.exe) · [全部 Release](https://github.com/2327192084/openlearner/releases) · [开发文档](DEVELOPMENT.md)
+**当前版本 0.42.1** · [⬇️ 下载 Windows 安装包](https://github.com/2327192084/openlearner/releases/download/v0.42.1/OpenLeaner-0.42.1-setup.exe) · [全部 Release](https://github.com/2327192084/openlearner/releases) · [开发文档](DEVELOPMENT.md)
 
 **安装**：双击安装包即可 —— 装到你自己的用户目录（`%LOCALAPPDATA%\Programs\OpenLeaner`），
 全程不弹 UAC、不写系统目录；卸载不会删除学习库（数据在 `%APPDATA%\OpenLeaner`）。
@@ -26,7 +26,7 @@ Windows 桌面版（Electron）与浏览器版共用同一份代码。
 | 🃏 **闪卡** | 三大类 + 自定义文件夹 + 标签 + `==挖空==` 翻面；与 Obsidian 双向导入导出 |
 | 📅 **复习计划** | 记忆曲线排复习、每日安排、模拟考试限时整卷、专注计时 |
 | 🗺️ **学习地图** | AI 按资料自己的章节排出「资料 → 章 → 小节」的学习路线，每节挂网课 / 闪卡 / 习题三件事，随时看推到哪了 |
-| 🎨 **主题色** | 五套强调色（墨绿 / 朱砂 / 靛青 / 赭石 / 藤紫），点一下立刻换，默认墨绿 |
+| 🎨 **主题** | 五套整套外观（墨绿 / 朱砂 / 靛青 / 赭石 / 藤紫）：桌面底色、纸张、正文与强调色一起换，点一下立刻生效，默认墨绿 |
 | 🔌 **AI 接入** | 任何 OpenAI 兼容接口；8 家预设；一键拉取可用模型列表；用量按天记账 |
 
 ## 适合谁用

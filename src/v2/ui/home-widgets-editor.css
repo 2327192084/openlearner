@@ -227,7 +227,8 @@
 .hw-btn--primary {
   background: var(--c-primary, #e06a3b);
   border-color: transparent;
-  color: #fff;
+  /* 压在实心底上的字：用主题自己的「墨上白」，不写死 #fff */
+  color: var(--accent-ink, #fff);
 }
 
 .hw-btn--primary:hover:not(:disabled) {

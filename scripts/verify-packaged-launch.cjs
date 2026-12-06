@@ -321,6 +321,37 @@ async function main() {
     })()`);
     await sleep(600);
     rec('点「取消」后框关掉、资料还在', cancelled === true && (await cdp.eval(`document.querySelectorAll('.source-item').length`)) >= 1);
+
+    // ---- 主题：产物里也得是「整套换」，不是只换按钮 ----
+    rec('侧栏能进「设置」', (await nav(cdp, '设置')) === true);
+    const pickedAppearance = await cdp.eval(`(() => {
+      const tab = [...document.querySelectorAll('button')].find((b) => (b.innerText || '').trim() === '外观');
+      if (!tab) return false;
+      tab.click();
+      return true;
+    })()`);
+    await sleep(600);
+    const themeCards = await cdp.eval(`document.querySelectorAll('.appearance-card').length`);
+    rec('★ 产物里有五套主题卡', pickedAppearance === true && themeCards === 5, `卡=${themeCards}`);
+    const switched = await cdp.eval(`(() => {
+      const card = [...document.querySelectorAll('.appearance-card')].find((c) => (c.innerText || '').includes('朱砂'));
+      if (!card) return null;
+      card.click();
+      return true;
+    })()`);
+    await sleep(700);
+    const theme = await cdp.eval(`(() => {
+      const app = document.querySelector('[data-accent]');
+      const bg = app ? getComputedStyle(app).backgroundColor : null;
+      const paper = getComputedStyle(document.documentElement).getPropertyValue('--paper').trim();
+      return { accent: app ? app.dataset.accent : null, bg, paper };
+    })()`);
+    rec(
+      '★ 换主题时桌面（画布）跟着换，不只是按钮',
+      switched === true && theme.accent === 'vermilion' && theme.bg === 'rgb(24, 18, 17)',
+      `data-accent=${theme.accent} app=${theme.bg} --paper=${theme.paper}`,
+    );
+    await cdp.shot('packaged-04-theme-vermilion.png');
   } catch (err) {
     rec('脚本跑完', false, err instanceof Error ? err.message : String(err));
     exitCode = 1;
