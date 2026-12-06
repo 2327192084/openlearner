@@ -37,11 +37,19 @@
     --text-faint: #958e84;
     --decor-faint: #6f685e;
 
-    /* 朱砂：主操作与进度专用 */
-    --accent: #c93d22;
-    --accent-soft: #ec6a4a;
-    --accent-ink: #fff8f2;
-    --accent-text: #ec6a4a;
+    /*
+     * 强调色：主操作与进度专用。
+     *
+     * 这里写的是**墨绿**（2026-12-06 起的产品默认主题色），不是朱砂。
+     * 为什么不靠 `[data-accent]` 兜底：设置还没读出来时会渲染第一帧，
+     * 那一帧必须已经是默认色，不能先闪一下别的颜色。
+     * 其余四套在文件末尾「主题色」块里覆盖这四个值；色值与文案的
+     * 单一来源是 `accent-theme.ts`，两处由 `accent-contrast.test.ts` 对齐。
+     */
+    --accent: #2b6a4f;
+    --accent-soft: #3d8a68;
+    --accent-ink: #f4faf6;
+    --accent-text: #63c39a;
 
     /* 语义色：只承载含义，不做装饰 */
     --ok: #5fb58a;
@@ -213,10 +221,11 @@
     --text-faint: #857c70;
     --decor-faint: #a9a094;
 
-    --accent: #c03a1f;
-    --accent-soft: #d95338;
-    --accent-ink: #fff8f2;
-    --accent-text: #b3341b;
+    /* 浅色下的默认主题色同样是墨绿（同深色，只是文字版要压深才够对比） */
+    --accent: #2b6a4f;
+    --accent-soft: #357a5c;
+    --accent-ink: #f4faf6;
+    --accent-text: #1f5741;
 
     --ok: #1e724d;
     --warn: #8b590f;
@@ -229,6 +238,65 @@
     --paper-rule: #20160c14;
 
     color-scheme: light;
+  }
+
+  /* ===================================================================
+   * 主题色（2026-12-06）
+   * ===================================================================
+   *
+   * 换的是「批注笔的颜色」，不是整个界面：画布（暖黑书桌）、纸张（米黄卡）、
+   * 正文墨色都不动，只覆盖 accent 四个值。理由与色值来源见
+   * `src/v2/ui/accent-theme.ts` 顶部注释；两处由 `accent-contrast.test.ts` 对齐
+   * （改了一边忘了另一边会红）。
+   *
+   * 默认主题（墨绿）写在基础块里，这里也写一份显式的 ——
+   * 好处是「五个 id 在 CSS 里都有一块」这条不变量成立，测试能逐个比对，
+   * 不用给默认值开特例。
+   *
+   * ⚠️ 这几块**同时**作用于深色与浅色（写在两个块之后，优先级更高）。
+   * 目前浅色主题没有暴露给用户（`.app` 从不设 data-theme='light'），
+   * 所以没有为浅色单独调一套 accent-text 的深版本 —— 真要开放浅色时
+   * 必须补 `[data-theme='light'][data-accent='…']`，否则亮色文字压浅底不够看。
+   */
+
+  .app[data-accent='ink-green'],
+  .seat[data-accent='ink-green'] {
+    --accent: #2b6a4f;
+    --accent-soft: #3d8a68;
+    --accent-ink: #f4faf6;
+    --accent-text: #63c39a;
+  }
+
+  .app[data-accent='vermilion'],
+  .seat[data-accent='vermilion'] {
+    --accent: #c93d22;
+    --accent-soft: #ec6a4a;
+    --accent-ink: #fff8f2;
+    --accent-text: #ec6a4a;
+  }
+
+  .app[data-accent='indigo'],
+  .seat[data-accent='indigo'] {
+    --accent: #34548c;
+    --accent-soft: #4a72b8;
+    --accent-ink: #f5f8ff;
+    --accent-text: #85aae8;
+  }
+
+  .app[data-accent='ochre'],
+  .seat[data-accent='ochre'] {
+    --accent: #8a5a1f;
+    --accent-soft: #b07a33;
+    --accent-ink: #fff8ee;
+    --accent-text: #d9a95e;
+  }
+
+  .app[data-accent='plum'],
+  .seat[data-accent='plum'] {
+    --accent: #6b4a7f;
+    --accent-soft: #8f68a8;
+    --accent-ink: #fdf8ff;
+    --accent-text: #b992d0;
   }
 }
 

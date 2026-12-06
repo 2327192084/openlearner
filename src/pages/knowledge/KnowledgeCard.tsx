@@ -92,7 +92,7 @@ export function KnowledgeCard({
     if (!statement) {
       setActionError({
         message: '概念表述不能为空。',
-        hint: '这条知识点将来会被题目和 PPT 直接引用，删成空会让下游出现空题。想删掉它请用「删除」。',
+        hint: '这条知识点将来会被题目直接引用，删成空会让下游出现空题。想删掉它请用「删除」。',
       });
       return;
     }
@@ -286,7 +286,7 @@ export function KnowledgeCard({
               disabled={busy}
             />
             <div className="field__hint">
-              会被习题题干与 PPT 直接引用，写成一句完整、能独立成立的话。
+              会被习题题干直接引用，写成一句完整、能独立成立的话。
             </div>
           </div>
           <div className="field">

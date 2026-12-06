@@ -12,7 +12,6 @@ import { ResourceService } from '@/core/resource-service.ts';
 import { FlashcardFolderService } from '@/core/flashcard-folder-service.ts';
 import { SourcePurgeService } from '@/core/source-purge.ts';
 import { DeckService } from '@/core/questions/service.ts';
-import { SlideService } from '@/core/slides/service.ts';
 import { UsageService } from '@/core/usage.ts';
 import { AnnotationService } from '@/core/annotation-service.ts';
 import { NoteService } from '@/core/notes.ts';
@@ -94,7 +93,6 @@ function Bootstrap() {
     const usage = new UsageService(storage);
     const knowledge = new KnowledgeService(storage, sources, usage, trash);
     const decks = new DeckService(storage, usage, trash);
-    const slides = new SlideService(storage, usage);
     /* 记忆闪卡（2026-11-10）：只读写 flashcards 分区，不碰复习记录
        （2026-11-23 补：批量删除走回收站，所以第 2 参传 trash） */
     const flashcards = new FlashcardService(storage, trash);
@@ -117,7 +115,7 @@ function Bootstrap() {
     /*
      * 删资料时清「关联产物」（2026-11-30，用户要求两个选择按钮）。
      *
-     * 只读 storage：它要按 sourceId 扫知识点/题组/闪卡/笔记/PPT 等六个分区，
+     * 只读 storage：它要按 sourceId 扫知识点/题组/闪卡/笔记/幻灯片 等六个分区，
      * 这些记录分别属于好几个服务，所以由它一处集中判断「什么算这份资料的产物」，
      * 而不是让界面按分区自己猜（DEVELOPMENT.md：界面不直接碰 StorageAdapter）。
      */
@@ -201,7 +199,6 @@ function Bootstrap() {
           usage,
           knowledge,
           decks,
-          slides,
           flashcards,
           oralReviews,
           taskRuns,

@@ -1,0 +1,108 @@
+/*
+ * 主题色选择器（2026-12-06）
+ *
+ * 五个卡片横排，每张是一个 radio。为什么不做「一个下拉框 + 一个颜色输入」：
+ * 主题色是「试出来的」—— 用户得同时看到五套放在一起，才知道自己更喜欢哪套；
+ * 下拉框一次只露一个，等于逼他逐个点开又点回来。
+ *
+ * 选中态用 `--accent`？不。之前设置页有一条约束：选中态用中性色
+ * （`--bg-selected`），不用强调色 —— 否则「选中的卡片」和「主题色」两件事
+ * 互相染色，看不出到底哪个是主题色。这里用描边 + 勾选文字表达选中。
+ */
+
+@layer study.features {
+  .appearance-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
+    gap: var(--space-3);
+    margin: var(--space-4) 0 var(--space-3);
+  }
+
+  .appearance-card {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    text-align: left;
+    background: var(--bg-surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    color: var(--text);
+    cursor: pointer;
+    transition:
+      border-color 120ms ease,
+      background 120ms ease;
+  }
+
+  .appearance-card:hover {
+    background: var(--bg-raised);
+    border-color: var(--line-strong);
+  }
+
+  .appearance-card--on {
+    background: var(--bg-raised);
+    border-color: var(--text-muted);
+  }
+
+  .appearance-card__swatch {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-sm);
+    display: grid;
+    place-items: center;
+    font-size: var(--fs-md);
+    font-weight: 650;
+    letter-spacing: 0.02em;
+  }
+
+  .appearance-card__body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .appearance-card__name {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--fs-md);
+    font-weight: 550;
+  }
+
+  .appearance-card__tag,
+  .appearance-card__check {
+    font-size: var(--fs-xs);
+    font-weight: 400;
+    padding: 0 6px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--line);
+    color: var(--text-muted);
+    line-height: 1.6;
+  }
+
+  .appearance-card__check {
+    border-color: var(--text-muted);
+    color: var(--text);
+  }
+
+  .appearance-card__note {
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+    line-height: var(--lh-snug);
+  }
+
+  .appearance-card__dots {
+    display: flex;
+    gap: 4px;
+    margin-top: var(--space-2);
+  }
+
+  .appearance-card__dots i {
+    width: 10px;
+    height: 10px;
+    border-radius: var(--radius-pill);
+    display: block;
+  }
+}

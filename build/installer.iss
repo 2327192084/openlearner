@@ -21,7 +21,7 @@
 ;
 ; ## 编译方式
 ;
-;   ISCC.exe /DVERSION=0.41.4 installer.iss
+;   ISCC.exe /DVERSION=0.42.0 installer.iss
 ; （SOURCE_DIR 缺省 release\win-unpacked；版本号与 package.json 保持同值，
 ;  由 scripts/build-innosetup.cjs 自动传入。）
 
@@ -31,7 +31,7 @@
 #define MyAppId "com.openleaner.app"
 
 #ifndef VERSION
-  #define VERSION "0.41.4"
+  #define VERSION "0.42.0"
 #endif
 
 #ifndef SOURCE_DIR
@@ -49,6 +49,8 @@ DefaultDirName={localappdata}\Programs\{#MyAppName}
 UsePreviousAppDir=yes
 DirExistsWarning=no
 OutputDir=.
+; 安装包与卸载项用它当图标（exe 的图标由 electron-builder 打进 win-unpacked）
+SetupIconFile=..\build\icon.ico
 OutputBaseFilename=OpenLeaner-{#VERSION}-setup
 Compression=lzma2/max
 SolidCompression=yes

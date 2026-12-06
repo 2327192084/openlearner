@@ -93,8 +93,7 @@ import type { ChapterPreview } from '@/core/ai/chapter-backfill.ts';
 import { BoardPage } from './BoardPage.tsx';
 import { FocusPage } from './FocusPage.tsx';
 import { badgeCounts, resolvePool } from './data-sync.ts';
-import { downloadBlob } from '@/pages/slides/download.ts';
-import { SlidesPage } from '@/pages/slides/SlidesPage.tsx';
+import { downloadBlob } from '@/lib/download.ts';
 import type { PracticeStart } from './PracticePage.tsx';
 import { SourcesPage } from './SourcesPage.tsx';
 import { DecksPage } from './DecksPage.tsx';
@@ -102,6 +101,7 @@ import { StudyPage } from './StudyPage.tsx';
 import { KnowledgePage } from './KnowledgePage.tsx';
 import { TrashPage } from './TrashPage.tsx';
 import { DEFAULT_WIDGETS, widgetsFromSettings, type HomeWidget } from './home-widgets.ts';
+import { DEFAULT_ACCENT, normalizeAccent, type AccentId } from './accent-theme.ts';
 import { fetchDailyQuote } from './daily-quote.ts';
 import type { KnowledgePoint, Question, Todo } from '@/core/model.ts';
 import { StatsPage } from './StatsPage.tsx';
@@ -153,6 +153,7 @@ import './rename-field.css';
 import './generate-page.css';
 import './stats-page.css';
 import './settings.css';
+import './appearance.css';
 import './organize-page.css';
 import './reader-page.css';
 import './decks-page.css';
@@ -692,6 +693,47 @@ export function App({
     modelName: modelName ?? null,
   });
   const [libName, setLibName] = useState('openleaner');
+
+  /**
+   * 主题色（2026-12-06）。
+   *
+   * 初值就是产品默认（墨绿）—— 不等 settings 读出来再上色，
+   * 否则第一帧会闪一下旧色。读到之后如果用户选的是别的，再切过去
+   * （一次 setState，肉眼看不出来）。
+   *
+   * 存在 App 层而不是设置页：换完必须整个界面立刻变，
+   * 设置页只是「一个能改它的地方」，不是它的主人。
+   *
+   * 写库失败时保持视觉上的选择（不回滚）—— 主题不影响任何数据正确性，
+   * 为它弹一个错误提示比不生效更烦人；下次进设置时会看到真实值。
+   */
+  const [accent, setAccent] = useState<AccentId>(DEFAULT_ACCENT);
+  const accentLoadedRef = useRef(false);
+
+  useEffect(() => {
+    if (accentLoadedRef.current) return;
+    accentLoadedRef.current = true;
+    void (async () => {
+      try {
+        const s = await library.getSettings();
+        setAccent(normalizeAccent(s.accent));
+      } catch {
+        // 读不到就用默认色，不打扰用户
+      }
+    })();
+  }, [library]);
+
+  const pickAccent = useCallback(
+    async (id: AccentId) => {
+      setAccent(id);
+      try {
+        await library.saveSettings({ accent: id });
+      } catch {
+        // 见上：不弹错、不回滚
+      }
+    },
+    [library],
+  );
 
   /**
    * 首页小组件配置（2026-11-08）。
@@ -5026,18 +5068,12 @@ interface PlanDraft {
             await loadAnswerRows();
           }}
         />
-      ) : page === 'slides' ? (
-        /*
-         * 生成 PPT（2026-12-03 接回）。
-         *
-         * 这一页一直是 v1 的组件（`src/pages/slides/SlidesPage.tsx`），
-         * 换 v2 壳时没进注册表，用户点遍侧栏也找不到，于是被当成「没做」。
-         * 接回来的做法是纯接线：页面组件只把 react-router 的 `Link`
-         * 换成注入的 `onGo`，功能一行没改。
-         */
-        <SlidesPage onGo={(target) => goPage(target)} />
       ) : page === 'settings' ? (
-        <SettingsPage onChanged={() => void refreshShellState()} />
+        <SettingsPage
+          accent={accent}
+          onAccentChange={(id) => void pickAccent(id)}
+          onChanged={() => void refreshShellState()}
+        />
       ) : page === 'trash' ? (
         <TrashPage
           trash={trashService}
@@ -5196,6 +5232,7 @@ interface PlanDraft {
   return (
     <AppShell
       current={page}
+      accent={accent}
       /*
        * 侧栏点击传 keepHistory=false（2026-11-09）。
        * 用户点侧栏是「我要去那儿」，不是「从这儿钻进去」——
@@ -5364,7 +5401,6 @@ function Placeholder({ page, onBack }: { page: PageId; onBack: () => void }) {
     skeleton: '知识骨架',
     organize: '整理知识点',
     parse: '文档解析',
-    slides: '生成 PPT',
     reader: '阅读原文',
     practice: '做题中',
     guide: '功能导览',

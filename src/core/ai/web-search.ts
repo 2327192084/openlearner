@@ -32,6 +32,14 @@
 /** 一条检索结果（已经剥掉所有元数据） */
 export interface SearchHit {
   title: string;
+  /**
+   * 原始网页地址。null 表示这条没给地址（少数结果只有摘要）。
+   *
+   * 与「喂给模型的提示词」分开：`formatHitsForPrompt` **不输出 URL** ——
+   * 模型不需要地址，而地址里可能夹带注入用的参数。地址只给界面用，
+   * 比如讲课版 PPT 的「延伸资源」页要能点开。
+   */
+  url?: string | null;
   /** 摘要正文（已截断） */
   snippet: string;
 }
@@ -63,7 +71,7 @@ const MAX_HITS = 5;
 
 /** Tavily 的原始响应形状（只取我们需要的字段） */
 interface TavilyResponse {
-  results?: { title?: unknown; content?: unknown }[];
+  results?: { title?: unknown; content?: unknown; url?: unknown }[];
   answer?: unknown;
 }
 
@@ -158,10 +166,14 @@ export async function searchWeb(query: string, apiKey: string | null | undefined
     const title = typeof r?.title === 'string' ? r.title.trim() : '';
     const content = typeof r?.content === 'string' ? r.content.trim() : '';
     if (content.length === 0) continue;
+    const url = typeof r?.url === 'string' && /^https?:\/\//i.test(r.url.trim())
+      ? r.url.trim()
+      : null;
     hits.push({
       /* 标题缺失时用正文开头代替，不要留空行 */
       title: title.length > 0 ? title.slice(0, 120) : content.slice(0, 60),
       snippet: content.slice(0, SNIPPET_MAX),
+      url,
     });
     if (hits.length >= MAX_HITS) break;
   }

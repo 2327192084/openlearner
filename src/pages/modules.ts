@@ -1,7 +1,6 @@
 import { register } from '@/core/registry.ts';
 import { SourcesPage } from './sources/SourcesPage.tsx';
 import { KnowledgePage } from './knowledge/KnowledgePage.tsx';
-import { SlidesPage } from './slides/SlidesPage.tsx';
 import { DecksPage } from './decks/DecksPage.tsx';
 import { PracticePage } from './practice/PracticePage.tsx';
 import { SettingsPage } from './settings/SettingsPage.tsx';
@@ -14,7 +13,7 @@ import { DemoPage } from './DemoPage.tsx';
  * 导航、路由、顶栏标题都由注册表推导，不需要动 AppShell 或 router。
  *
  * 注意 order 的排序意图：按学生实际使用顺序排，而不是按开发顺序。
- * 资料 → 知识点 → 习题 → 练习 → PPT，设置永远在最后。
+ * 资料 → 知识点 → 习题 → 练习，设置永远在最后。
  */
 
 register({
@@ -63,18 +62,6 @@ register({
   status: 'ready',
   phase: 'P3',
   component: PracticePage,
-});
-
-register({
-  id: 'slides',
-  title: '生成 PPT',
-  summary: '从知识点生成可编辑的幻灯片',
-  order: 50,
-  inNav: true,
-  // P4 已实现：选资料与知识点 → 生成大纲 → 逐页编辑 → 等比预览（角标可回原文）→ 导出 .pptx
-  status: 'ready',
-  phase: 'P4',
-  component: SlidesPage,
 });
 
 register({

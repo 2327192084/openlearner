@@ -102,3 +102,78 @@ describe('formatHitsForPrompt：注入防护', () => {
     expect(text).toContain('参考 2');
   });
 });
+describe('searchWeb：把资源链接带回来（2026-12-03，讲课的延伸资源要用）', () => {
+  /**
+   * 这一段守的是一条链路：Tavily 的 `results[].url` → `hit.url`。
+   *
+   * 以前 `SearchHit` 故意不带 URL（只给模型看摘要，防注入），
+   * 但讲课版要生成「可点的延伸资源页」，没有 URL 那一页就只剩一堆标题。
+   * 现在把 URL 带回来、只在界面用，仍然不喂给模型 —— 所以这里既验
+   * 「带回来了」，也验「脏 URL 会被丢掉」。
+   */
+  const withBridge = async (
+    text: string,
+    run: () => Promise<unknown>,
+  ): Promise<void> => {
+    const g = globalThis as unknown as { window?: unknown };
+    const prev = g.window;
+    g.window = {
+      openleaner: {
+        webSearch: async () => ({ ok: true, status: 200, text }),
+      },
+    };
+    try {
+      await run();
+    } finally {
+      if (prev === undefined) delete g.window;
+      else g.window = prev;
+    }
+  };
+
+  it('合法 URL 原样带回来', async () => {
+    await withBridge(
+      JSON.stringify({
+        results: [
+          { title: '卷积演示', url: 'https://www.bilibili.com/video/BV1xx', content: '讲卷积的动画' },
+        ],
+      }),
+      async () => {
+        const r = await searchWeb('信号与系统 卷积', 'sk-test');
+        expect(r.searched).toBe(true);
+        expect(r.hits).toHaveLength(1);
+        expect(r.hits[0]!.url).toBe('https://www.bilibili.com/video/BV1xx');
+      },
+    );
+  });
+
+  it('非 http(s) 的 URL 变成 null，不会生成点了没反应的链接', async () => {
+    await withBridge(
+      JSON.stringify({
+        results: [
+          { title: 'a', url: 'javascript:alert(1)', content: '正文一' },
+          { title: 'b', content: '正文二' },
+        ],
+      }),
+      async () => {
+        const r = await searchWeb('查询', 'sk-test');
+        expect(r.hits).toHaveLength(2);
+        expect(r.hits[0]!.url).toBeNull();
+        expect(r.hits[1]!.url).toBeNull();
+      },
+    );
+  });
+
+  it('喂给模型的文本里仍然没有 URL（注入面不变）', async () => {
+    await withBridge(
+      JSON.stringify({
+        results: [
+          { title: '卷积演示', url: 'https://www.bilibili.com/video/BV1xx', content: '讲卷积的动画' },
+        ],
+      }),
+      async () => {
+        const r = await searchWeb('信号与系统 卷积', 'sk-test');
+        expect(formatHitsForPrompt(r)).not.toContain('bilibili.com');
+      },
+    );
+  });
+});

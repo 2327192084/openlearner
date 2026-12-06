@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Open Library AI</title>
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1024" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#454D54"/>
+      <stop offset="0.5" stop-color="#33393E"/>
+      <stop offset="1" stop-color="#24292D"/>
+    </linearGradient>
+    <radialGradient id="sheen" cx="250" cy="140" r="820" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="0.6" stop-color="#FFFFFF" stop-opacity="0.03"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="vignette" cx="512" cy="512" r="760" gradientUnits="userSpaceOnUse">
+      <stop offset="0.55" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.24"/>
+    </radialGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1024" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.30"/>
+      <stop offset="0.45" stop-color="#FFFFFF" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.02"/>
+    </linearGradient>
+    <linearGradient id="line" x1="258" y1="170" x2="766" y2="860" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#D4F7F5"/>
+      <stop offset="1" stop-color="#8ED8DD"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="548.51" cy="504.74" r="170" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E8FFFF" stop-opacity="0.60"/>
+      <stop offset="0.26" stop-color="#B8F4F4" stop-opacity="0.25"/>
+      <stop offset="0.60" stop-color="#9BE6EA" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#9BE6EA" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="starfill" cx="548.51" cy="504.74" r="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DAFBFB"/>
+    </radialGradient>
+    <filter id="slate" x="0" y="0" width="1024" height="1024" filterUnits="userSpaceOnUse"
+            color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.0075 0.011" numOctaves="4" seed="11"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1.45 0 0 0 -0.60"/>
+    </filter>
+    <filter id="grain" x="0" y="0" width="1024" height="1024" filterUnits="userSpaceOnUse"
+            color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="3"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  1.2 0 0 0 -0.75"/>
+    </filter>
+    <clipPath id="tile"><rect x="0" y="0" width="1024" height="1024" rx="228" ry="228"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#tile)">
+    <rect x="0" y="0" width="1024" height="1024" fill="url(#bg)"/>
+    <rect x="0" y="0" width="1024" height="1024" fill="#000000" opacity="0.24" filter="url(#slate)"/>
+    <rect x="0" y="0" width="1024" height="1024" fill="#FFFFFF" opacity="0.035" filter="url(#grain)"/>
+    <rect x="0" y="0" width="1024" height="1024" fill="url(#sheen)"/>
+    <rect x="0" y="0" width="1024" height="1024" fill="url(#vignette)"/>
+  </g>
+  <rect x="2.5" y="2.5" width="1019" height="1019" rx="225.5" ry="225.5" fill="none" stroke="url(#edge)" stroke-width="3"/>
+  <g id="mark" transform="translate(512 512) scale(1.08) translate(-518 -503.5)">
+    <g fill="none" stroke="url(#line)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M390.57,185.11 A180,180 0 1 1 287.81,293.4"/>
+    </g>
+    <path d="M614.27,438.97 L744.38,569.08 L652.38,569.08 L652.38,615.67 L544.97,508.27" fill="none" stroke="url(#line)" stroke-width="40" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="8"/>
+    <path d="M258,800 C332,768 442,780 512,842 C582,780 692,768 766,800" fill="none" stroke="url(#line)" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="548.51" cy="504.74" r="170" fill="url(#glow)"/>
+    <path d="M548.51,444.74 Q558.11,495.14 608.51,504.74 Q558.11,514.34 548.51,564.74 Q538.91,514.34 488.51,504.74 Q538.91,495.14 548.51,444.74 Z" fill="url(#starfill)"/>
+  </g>
+
+</svg>

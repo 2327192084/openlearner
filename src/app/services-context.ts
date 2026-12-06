@@ -6,7 +6,6 @@ import type { KnowledgeService } from '@/core/knowledge/service.ts';
 import type { DeckService } from '@/core/questions/service.ts';
 import type { FlashcardService } from '@/core/flashcards.ts';
 import type { OralReviewService } from '@/core/oral-review-service.ts';
-import type { SlideService } from '@/core/slides/service.ts';
 import type { UsageService } from '@/core/usage.ts';
 import type { AnnotationService } from '@/core/annotation-service.ts';
 import type { NoteService } from '@/core/notes.ts';
@@ -74,8 +73,6 @@ export interface AppServices {
    * 与 flashcards 一样是纯存储服务 —— 判定逻辑在 core/oral-review.ts。
    */
   oralReviews: OralReviewService;
-  /** P4：学习 PPT（大纲 → 导出 .pptx） */
-  slides: SlideService;
   /** P5：用量统计（按天、按后端） */
   usage: UsageService;
   /**
@@ -96,7 +93,7 @@ export interface AppServices {
    * 删资料时清「关联产物」（2026-11-30，用户要求两个选择按钮）。
    *
    * 与 `sources.remove()` 分工：那个删资料本体（正文/原件/批注，会进回收站），
-   * 这个删由资料派生出来的知识点、题组、闪卡、笔记、PPT、复习记录（永久删）。
+   * 这个删由资料派生出来的知识点、题组、闪卡、笔记、幻灯片、复习记录（永久删）。
    * 合成一个服务是因为「什么算这份资料的产物」只该有一处定义。
    */
   sourcePurge: SourcePurgeService;

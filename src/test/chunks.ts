@@ -1,4 +1,4 @@
-import type { SourceChunk } from '@/core/slides/source-chunk.ts';
+import type { SourceChunk } from '@/core/source-chunk.ts';
 
 /**
  * 测试用的资料段落构造器。

@@ -143,22 +143,8 @@ export const IconBoard = (p: IconProps) =>
   );
 
 /**
- * 生成 PPT：投影幕 + 支架。
- *
- * 2026-12-03：把旧的「学习 PPT」页接回 v2 界面时补的图标。原来的
- * `IconGenerate` 是给「创建题组」用的（带星标的文档），拿来当 PPT
- * 图标会让人以为是出题，所以单独画一个投影幕。
+ * 模拟考试：试卷 + 勾
  */
-export const IconSlides = (p: IconProps) =>
-  svg(
-    <>
-      <path d="M3.5 4.5h17v11h-17z" />
-      <path d="M12 15.5v4M8.5 19.5h7" />
-    </>,
-    p,
-  );
-
-/** 模拟考试：试卷 + 勾 */
 export const IconExam = (p: IconProps) =>
   svg(
     <>

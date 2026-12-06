@@ -36,7 +36,7 @@ import type { KnowledgeService } from '@/core/knowledge/service.ts';
 import { MathText } from './MathText.tsx';
 import { CardCallout } from './CardCallout.tsx';
 import { hasCloze } from './card-rich.ts';
-import { downloadBlob } from '@/pages/slides/download.ts';
+import { downloadBlob } from '@/lib/download.ts';
 import {
   DEFAULT_FILTER,
   NO_FOLDER,

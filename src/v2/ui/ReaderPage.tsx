@@ -716,11 +716,11 @@ export function ReaderPage({
         const rendered =
           phase.source.kind === 'pptx'
             ? await (async () => {
-                const { renderPptxPage } = await import('@/core/slides/pptx-page.ts');
+                const { renderPptxPage } = await import('@/core/source-render/pptx-page.ts');
                 return renderPptxPage(bytes, pageNo, { targetWidth: 1100 });
               })()
             : await (async () => {
-                const { renderSourcePage } = await import('@/core/slides/source-page.ts');
+                const { renderSourcePage } = await import('@/core/source-render/source-page.ts');
                 return renderSourcePage(bytes, pageNo, { targetWidth: 1100 });
               })();
         if (cancelled) return;

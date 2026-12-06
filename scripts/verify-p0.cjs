@@ -185,17 +185,17 @@ async function main() {
     })()`);
 
     record('应用启动并渲染出外壳', shell.hasNav && shell.hasContent && !shell.rootEmpty);
-    record('导航条目由注册表生成', shell.links.length === 7, `实际 ${shell.links.length} 条：${shell.links.map((l) => l.text).join('、')}`);
+    // 生成 PPT 功能已删除（2026-12-04），导航从 7 条降到 6 条。
+    record('导航条目由注册表生成', shell.links.length === 6, `实际 ${shell.links.length} 条：${shell.links.map((l) => l.text).join('、')}`);
     record('默认落地页重定向到第一个导航页', shell.hash === '#/sources', `hash=${shell.hash}`);
     await cdp.screenshot(path.join(OUT_DIR, '01-first-screen.png'));
 
-    // ---------- 2. 六个页面 + 验证页逐个点通 ----------
+    // ---------- 2. 五个页面 + 验证页逐个点通（生成 PPT 已删除，2026-12-04） ----------
     const expected = [
       ['sources', '资料库'],
       ['knowledge', '知识点'],
       ['decks', '习题集'],
       ['practice', '练习'],
-      ['slides', '生成 PPT'],
       ['settings', '设置'],
       ['demo', '可插拔验证页'],
     ];

@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const WASM_DIR = join(ROOT, 'public', 'wasm');
-const SOURCE_PAGE = join(ROOT, 'src', 'core', 'slides', 'source-page.ts');
+const SOURCE_PAGE = join(ROOT, 'src', 'core', 'source-render', 'source-page.ts');
 
 describe('PDF 渲染的 wasm 解码器', () => {
   it('源码里显式配置了 wasmUrl', async () => {

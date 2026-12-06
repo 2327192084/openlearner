@@ -15,8 +15,10 @@ import {
   findPreset,
   isPresetLabel,
 } from '@/core/ai/presets.ts';
-import { downloadBlob } from '@/pages/slides/download.ts';
+import { downloadBlob } from '@/lib/download.ts';
 import { HomeWidgetsEditor } from './HomeWidgetsEditor.tsx';
+import { AppearancePane } from './appearance-pane.tsx';
+import type { AccentId } from './accent-theme.ts';
 import type { CardKind } from '@/v2/core/cards.ts';
 import type { GradingRules, GradingStrictness } from '@/v2/core/grading.ts';
 import {
@@ -54,10 +56,11 @@ import { ModelPicker } from './ModelPicker.tsx';
  * 不做「保存即成功」的假绿灯。
  */
 
-type Category = 'library' | 'home' | 'grading' | 'model' | 'parse' | 'backup';
+type Category = 'library' | 'appearance' | 'home' | 'grading' | 'model' | 'parse' | 'backup';
 
 const CATEGORIES: { id: Category; label: string; group: string }[] = [
   { id: 'library', label: '学习库', group: '常用' },
+  { id: 'appearance', label: '外观', group: '常用' },
   { id: 'home', label: '首页小组件', group: '常用' },
   { id: 'grading', label: '做题评分', group: '常用' },
   { id: 'model', label: '模型与出题', group: '常用' },
@@ -95,11 +98,20 @@ const SUMMARY_STORES: { key: string; label: string }[] = [
 export interface SettingsPageProps {
   /** 库名 / 后端变动后通知外层刷新顶栏与今日页 */
   onChanged: () => void;
+  /**
+   * 当前主题色与其变更回调（2026-12-06）。
+   *
+   * 由 App 持有：主题影响整个界面（`.app` 的 data-accent），
+   * 设置页只是改它的入口。这里不自己读写 settings —— 否则换完色
+   * 外壳要等下一次刷新才变，用户会以为没生效。
+   */
+  accent: AccentId;
+  onAccentChange: (id: AccentId) => void;
 }
 
 type Flash = { tone: 'ok' | 'warn' | 'error'; text: string; hint?: string; offerReload?: boolean };
 
-export function SettingsPage({ onChanged }: SettingsPageProps) {
+export function SettingsPage({ onChanged, accent, onAccentChange }: SettingsPageProps) {
   const { library, backends: backendsService } = useServices();
 
   const [cat, setCat] = useState<Category>('library');
@@ -229,6 +241,8 @@ export function SettingsPage({ onChanged }: SettingsPageProps) {
             <p className="set-inline set-inline--error" role="alert">
               读取失败：{loadError}
             </p>
+          ) : cat === 'appearance' ? (
+            <AppearancePane value={accent} onPick={onAccentChange} />
           ) : cat === 'library' ? (
             <LibraryPane
               meta={meta}

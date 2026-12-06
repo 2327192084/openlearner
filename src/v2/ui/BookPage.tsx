@@ -25,7 +25,7 @@ import { locateQuestion, locateLabel } from '@/v2/core/locate-sentence.ts';
 import type { DeckService } from '@/core/questions/service.ts';
 import { kindSpec } from '@/core/questions/kinds.ts';
 import type { SourceService } from '@/core/sources.ts';
-import { downloadBlob } from '@/pages/slides/download.ts';
+import { downloadBlob } from '@/lib/download.ts';
 import { MathText } from './MathText.tsx';
 import { BookSelfTest } from './BookSelfTest.tsx';
 import { ReviewToday } from './ReviewToday.tsx';

@@ -405,7 +405,7 @@ export function SourceReader({
         }
         if (cancelled) return;
 
-        const { renderSourcePage } = await import('@/core/slides/source-page.ts');
+        const { renderSourcePage } = await import('@/core/source-render/source-page.ts');
         if (cancelled) return;
         const out = await renderSourcePage(bytes, currentPageNo, {
           targetWidth: 1200,

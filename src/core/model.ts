@@ -950,11 +950,11 @@ export interface SlideDeck {
   /** 生成用的资料（可空：也支持手工建的空 PPT） */
   sourceId: string | null;
   /**
-   * 配色主题 id（见 core/slides/theme.ts）。
+   * 配色主题 id（历史字段：旧「生成 PPT」功能用过的配色）。
    *
    * 存 id 而不是存一份色值：色值是渲染层的知识，存进数据会让
-   * 「改一套配色」变成「迁移所有历史 PPT」。id 找不到时渲染层
-   * 退回默认主题，所以旧备份不会因为配色名对不上而打不开。
+   * 「改一套配色」变成「迁移所有历史幻灯片」。该功能已删除，但旧库与
+   * 旧备份里仍可能有这个值，读的时候按默认主题处理即可，不要清理。
    *
    * 旧数据没有这个字段时为 undefined，按默认主题处理。
    */
@@ -1353,6 +1353,18 @@ export interface AppSettings {
    * 可选字段，旧库读出来是 `undefined` = 还没排过路线。
    */
   studyPlan?: unknown;
+  /**
+   * 主题色 id（2026-12-06）。
+   *
+   * 只存 id，不存色值 —— 「有哪些主题、色值是多少」是渲染层的知识，
+   * 存进数据会让「调一个色号」变成「迁移所有用户的设置」。
+   * 合法值与默认值见 `src/v2/ui/accent-theme.ts` 的 `ACCENT_THEMES` /
+   * `DEFAULT_ACCENT`（默认墨绿）；读的时候一律过 `normalizeAccent`，
+   * 坏值/旧备份回到默认，不报错、不白屏。
+   *
+   * 零迁移：可选字段，旧库读出来是 `undefined` = 用默认主题色。
+   */
+  accent?: string;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {

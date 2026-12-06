@@ -302,7 +302,7 @@ export class OcrService {
  * 测试环境导入本模块时不该把它们一起拖进来。
  */
 const defaultRenderPage: RenderPageFn = async (fileData, page, opts) => {
-  const { renderSourcePage } = await import('../slides/source-page.ts');
+  const { renderSourcePage } = await import('../source-render/source-page.ts');
   return renderSourcePage(fileData, page, opts ?? {});
 };
 

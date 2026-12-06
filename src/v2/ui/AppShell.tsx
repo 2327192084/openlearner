@@ -14,6 +14,7 @@ import {
   type NavGroup,
 } from './pages.ts';
 import { IconChevron, IconDot, IconMail } from './icons.tsx';
+import type { AccentId } from './accent-theme.ts';
 
 /**
  * 应用外壳：侧栏 + 顶栏 + 内容区。
@@ -32,6 +33,14 @@ import { IconChevron, IconDot, IconMail } from './icons.tsx';
 
 export interface AppShellProps {
   current: PageId;
+  /**
+   * 主题色 id（2026-12-06）。
+   *
+   * 外壳只负责把它写到 `.app` 的 `data-accent` 上 —— 真正换色的是
+   * `tokens.css` 里的 `[data-accent='…']` 块。不传就是 tokens.css 的默认
+   * （墨绿），所以这个属性是可选的：测试/独立渲染外壳时不必造一个主题。
+   */
+  accent?: AccentId;
   onNavigate: (id: PageId) => void;
   counts?: Partial<Record<PageId, number>>;
   /** 复习进度，显示在「开始学习」后面，如 3/12 */
@@ -106,6 +115,7 @@ export interface AppShellProps {
 
 export function AppShell({
   current,
+  accent,
   onNavigate,
   counts,
   reviewProgress,
@@ -171,7 +181,7 @@ export function AppShell({
   const toggle = (g: NavGroup) => setOpen((s) => ({ ...s, [g]: !s[g] }));
 
   return (
-    <div className="app">
+    <div className="app" data-accent={accent}>
       {drawerOpen ? (
         <button
           type="button"

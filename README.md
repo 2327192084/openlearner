@@ -7,7 +7,7 @@
 不需要注册账号，也不上传任何东西到别人的服务器。
 Windows 桌面版（Electron）与浏览器版共用同一份代码。
 
-**当前版本 0.41.4** · [⬇️ 下载 Windows 安装包](https://github.com/2327192084/openlearner/releases/download/v0.41.4/OpenLeaner-0.41.4-setup.exe) · [全部 Release](https://github.com/2327192084/openlearner/releases) · [开发文档](DEVELOPMENT.md)
+**当前版本 0.42.0** · [⬇️ 下载 Windows 安装包](https://github.com/2327192084/openlearner/releases/download/v0.42.0/OpenLeaner-0.42.0-setup.exe) · [全部 Release](https://github.com/2327192084/openlearner/releases) · [开发文档](DEVELOPMENT.md)
 
 **安装**：双击安装包即可 —— 装到你自己的用户目录（`%LOCALAPPDATA%\Programs\OpenLeaner`），
 全程不弹 UAC、不写系统目录；卸载不会删除学习库（数据在 `%APPDATA%\OpenLeaner`）。
@@ -26,7 +26,7 @@ Windows 桌面版（Electron）与浏览器版共用同一份代码。
 | 🃏 **闪卡** | 三大类 + 自定义文件夹 + 标签 + `==挖空==` 翻面；与 Obsidian 双向导入导出 |
 | 📅 **复习计划** | 记忆曲线排复习、每日安排、模拟考试限时整卷、专注计时 |
 | 🗺️ **学习地图** | AI 按资料自己的章节排出「资料 → 章 → 小节」的学习路线，每节挂网课 / 闪卡 / 习题三件事，随时看推到哪了 |
-| 🖥️ **AI 演示文稿** | 从资料原文生成可编辑 .pptx（六套配色，预览导出同一主题） |
+| 🎨 **主题色** | 五套强调色（墨绿 / 朱砂 / 靛青 / 赭石 / 藤紫），点一下立刻换，默认墨绿 |
 | 🔌 **AI 接入** | 任何 OpenAI 兼容接口；8 家预设；一键拉取可用模型列表；用量按天记账 |
 
 ## 适合谁用
@@ -71,7 +71,6 @@ Open Learner 把这条链路串起来，但守住一件事：**AI 生成的内�
 这不是装饰性功能，是整个设计的支点。
 
 知识点、题目、复习卡片都带原文定位。点角标直接跳到教材那一页、那一句。
-导出成 .pptx 时，末尾会生成一页「资料来源」逐条列出（可关闭）。
 
 实现上有一条硬规则：**AI 只负责说「讲什么」，绝不让它给页码**。
 模型看到的是文本，它看不到分页，让它说页码只会得到编造的结果。所以链路是：
@@ -227,19 +226,6 @@ AI 写的卡**先展示，确认后才入库** —— 模型偶尔会写出偏�
 资料没解析完也能排，只给黄色提示，不置灰 —— 要不要先排由用户决定。
 资料缺的章会单独列出来（「按学科常规还有这些，但这份资料里没有」），不当成内容缺失糊过去。
 
-### 从资料原文生成 PPT，不是从知识点二次加工
-
-选资料、可选页码范围 → AI 读原文 → 出大纲。
-
-不填额外要求时走**固定版式**（封面 → 章节页 → 要点页 → 总结页），
-同样的资料跑两次结构一致。填了要求就让模型自己组织。
-
-六套配色（商务蓝 / 学术论文 / 极简灰 / 墨绿 / 深色 / 暖灰）+ 自定义主色。
-**预览与导出共用同一份主题** —— 两边各写一套会导致「预览深蓝、导出黑色」，
-而这类缺陷所有自动测试都会通过，只有真打开文件才看得见。
-
-导出用 pptxgenjs 产出真实 OOXML，可编辑，不是图片拼贴。
-
 ### 删除有回收站
 
 删掉的资料、知识点、题组先进回收站，30 天后彻底删除，期间可以还原。
@@ -264,10 +250,9 @@ AI 写的卡**先展示，确认后才入库** —— 模型偶尔会写出偏�
 | 桌面 | Electron 38（同一份代码，浏览器 / 桌面都能跑） |
 | 数据 | IndexedDB —— DB v12 / schema 19 / 27 个分区（22 个进备份） |
 | 文档处理 | pdfjs-dist / pptx-wasm / JSZip / fast-xml-parser / MinerU（外部依赖，可外挂） |
-| PPT 导出 | pptxgenjs |
 | AI | 任何 OpenAI 兼容接口 |
 
-**规模**：源码 104,000+ 行，单元测试 183 个文件 / 3,693 条，验收脚本 95 个。
+**规模**：源码 106,000 行（不含测试），单元测试 177 个文件 / 3,584 条，验收脚本 142 个。
 
 ### AI 接入
 
@@ -320,14 +305,15 @@ node scripts/update-desktop.cjs          # 只更新已装的桌面版
 
 ```bash
 npx tsc -b          # 类型检查，0 错误
-npx vitest run      # 183 files / 3693 passed（6 跳过）
+npx vitest run      # 177 files / 3584 passed（6 跳过）
 npx vite build      # 构建
 ```
 
-端到端验收脚本在 `scripts/` 下，共 95 个。它们有一个共同点：
+端到端验收脚本在 `scripts/` 下，`verify-*.cjs` 共 142 个。它们有一个共同点：
 **验产物，不采信自我报告**。
 
-比如 PPT 验收会把导出文件真的下载到磁盘、解压、检查 XML 里有没有文本 run；
+比如云端解析验收真的走一遍「提交 → 轮询 → 下载 → 写回」，再回阅读器里查正文在不在；
+备份验收把导出的 JSON 解出来，确认模型 Key 与 MinerU Token 有没有被抹掉；
 解析验收真跑 MinerU；标注验收读出 CSS Highlight 实际覆盖的文字。
 
 **踩过的教训**：曾经「单元测试全过」但功能是坏的 ——
@@ -352,7 +338,7 @@ scripts/        验收与诊断脚本
 
 - [StudyHub](https://github.com/EricWang1358/dsh-web-studyhub)（MIT）—— 本项目 AI 接入层的结构、首页「今天做什么」的信息架构等设计，借鉴了 StudyHub 的做法。
 - [MinerU](https://github.com/opendatalab/MinerU) —— 扫描版 PDF 的正文转换。
-- [pptx-wasm](https://www.npmjs.com/package/pptx-wasm) / [pptxgenjs](https://github.com/gitbrent/PptxGenJS) —— PPT 原件渲染与导出。
+- [pptx-wasm](https://www.npmjs.com/package/pptx-wasm) —— 把 PPTX 原件逐页渲染出来（「看原件」用）。
 - [Obsidian Spaced Repetition](https://github.com/st3v3nmw/obsidian-spaced-repetition) —— 闪卡导出版式所兼容的复习插件。
 
 ---
