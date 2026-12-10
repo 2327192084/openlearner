@@ -7,11 +7,27 @@
 不需要注册账号，也不上传任何东西到别人的服务器。
 Windows 桌面版（Electron）与浏览器版共用同一份代码。
 
-**当前版本 0.42.1** · [⬇️ 下载 Windows 安装包](https://github.com/2327192084/openlearner/releases/download/v0.42.1/OpenLeaner-0.42.1-setup.exe) · [全部 Release](https://github.com/2327192084/openlearner/releases) · [开发文档](DEVELOPMENT.md)
+**当前版本 0.42.2** · [⬇️ 下载 Windows 安装包](https://github.com/2327192084/openlearner/releases/download/v0.42.2/OpenLeaner-0.42.2-setup.exe) · [全部 Release](https://github.com/2327192084/openlearner/releases) · [开发文档](DEVELOPMENT.md)
 
 **安装**：双击安装包即可 —— 装到你自己的用户目录（`%LOCALAPPDATA%\Programs\OpenLeaner`），
 全程不弹 UAC、不写系统目录；卸载不会删除学习库（数据在 `%APPDATA%\OpenLeaner`）。
 不需要注册任何账号；AI 功能在「设置」里填入你自己的模型接口（任何 OpenAI 兼容服务均可）。
+
+<details>
+<summary><b>安装时报 <code>Error 5: 拒绝访问</code> / <code>unable to create the directory ...\Temp\is-XXXX.tmp</code>？</b></summary>
+
+这不是安装包坏了，是**安装包所在文件夹被系统打上了「低完整性」标签**（装过 AI 沙箱、安全隔离类软件
+的机器上会出现，常见于**桌面**）。这种目录里的 exe 一运行就只有很低权限，安装器连自己的临时目录
+都建不出来，于是报 Error 5。
+
+两个办法，任选一个：
+
+1. **把安装包和旁边的 `双击这个安装.bat` 放在同一个文件夹，双击那个 bat** —— 它会先把安装包复制到
+   临时目录再启动，装完自动清掉副本。旁边没有安装包时它会尝试从 GitHub 下载。
+2. **把安装包挪到「下载」文件夹（或任何没被标过的地方）再双击** —— 一样能装，不需要管理员权限。
+
+不用「以管理员身份运行」也能装：装的是你自己的用户目录，不碰系统目录。
+</details>
 
 ---
 
