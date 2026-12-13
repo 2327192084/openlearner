@@ -271,6 +271,8 @@
   }
 
   .orp__correction-text {
+    /* 纠错是多行（标准答案 / 错在哪 / 漏了什么），换行要留 */
+    white-space: pre-wrap;
     margin: 0;
     font-size: 13.5px;
     line-height: 1.75;

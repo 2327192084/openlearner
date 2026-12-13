@@ -1915,10 +1915,10 @@ interface PlanDraft {
 
       try {
         const {
-          buildCorrection,
+          buildCorrectionText,
           buildEvidenceSystemPrompt,
           buildEvidenceUserPrompt,
-          parseEvidence,
+          parseEvidenceBundle,
           scoreEvidence,
         } = await import('@/core/ai/mastery-evidence.ts');
 
@@ -1949,12 +1949,20 @@ interface PlanDraft {
           }),
           /* 证据判定要稳：温度压到 0.1，与旧判定一致 */
           temperature: 0.1,
-          /* 要填三层十几个字段，比旧格式长 */
-          maxTokens: 1600,
+          /* 要填三层十几个字段 + 标准答案与纠错，比旧格式长 */
+          maxTokens: 2000,
         });
 
-        const ev = parseEvidence(res.content);
+        const { evidence: ev, answer } = parseEvidenceBundle(res.content);
         const score = scoreEvidence(ev);
+
+        /*
+         * 几乎没作答（没写、或只写「不知道」）时证据全空。
+         * 这时候程序仍会算出一个 verdict（memory / understanding），
+         * 但那是**没有信息**，不是「答错了」—— 必须让界面知道，
+         * 否则它会说「你想起来了，但记岔了」。
+         */
+        const noEvidence = score.reachedDepth === 0;
 
         /*
          * 把证据折回旧的 OralJudgement 形状（界面与存储都不用改）。
@@ -1976,11 +1984,22 @@ interface PlanDraft {
            * 才是造假（那会让用户以为模型核对过原话）。
            */
           quoteVerified: false,
-          explanation:
-            `${score.summary}（概念 ${Math.round(score.concept * 100)}` +
-            ` · 判断 ${Math.round(score.judgment * 100)}` +
-            ` · 推理 ${Math.round(score.reasoning * 100)}）`,
-          correction: buildCorrection(ev),
+          explanation: noEvidence
+            ? '这次几乎没有作答 —— 看不出你记不记得。先自己答一句，再看判定。'
+            : `${score.summary}（概念 ${Math.round(score.concept * 100)}` +
+              ` · 判断 ${Math.round(score.judgment * 100)}` +
+              ` · 推理 ${Math.round(score.reasoning * 100)}）`,
+          /*
+           * 这里给的是「正确答案 + 你错在哪 + 漏了什么」，
+           * 不再是「下一步练什么」的待办清单 ——
+           * 用户的原话是「我需要它给我回答正确答案，并纠正我的错误」。
+           */
+          correction: buildCorrectionText(answer, ev),
+          correctionKind: 'next-step',
+          ...(noEvidence ? { noEvidence: true } : {}),
+          ...(answer.modelAnswer ? { modelAnswer: answer.modelAnswer } : {}),
+          ...(answer.errorPoints.length > 0 ? { errorPoints: answer.errorPoints } : {}),
+          ...(answer.missingPoints.length > 0 ? { missingPoints: answer.missingPoints } : {}),
         };
       } catch {
         /* 证据链路失败：退回旧判定，别让用户拿不到结果 */

@@ -231,7 +231,15 @@ export function OralReviewPanel({
       {phase.kind === 'answer' ? (
         <>
           <div className="orp__card">
-            <p className="orp__q">{phase.question}</p>
+            {/*
+              题面走 MathText，不走纯文本（2026-12-12）。
+              材料是教材原句，里面常有 `$g$`、`$f\\circ g$` 这种行内公式；
+              直接 {phase.question} 会把 `$...$` 原样吐出来，
+              学生看到的就是「函数 $g$ 与函数 $f$ 能构成…」这种不可读的乱码。
+            */}
+            <p className="orp__q">
+              <MathText text={phase.question} />
+            </p>
             <textarea
               className="orp__input"
               rows={5}
@@ -310,6 +318,20 @@ const VERDICT_META: Record<OralVerdict, { label: string; tone: string; lead: str
   },
 };
 
+/**
+ * 「这次几乎没作答」时的说法。
+ *
+ * 为什么不复用 memory 那套：证据全空说明的是**没观察到**，
+ * 不是「记岔了」。原来的文案「你想起来了，但记岔了」在这种时候
+ * 与事实相反 —— 用户答「不知道」时看到这句会觉得莫名其妙
+ * （2026-12-12 用户反馈「答非所问」）。
+ */
+const NO_EVIDENCE_META = {
+  label: '没有作答',
+  tone: 'warn',
+  lead: '这次几乎没有作答 —— 看不出你记不记得。下面是这道题该答的要点。',
+};
+
 function Judged({
   material,
   question,
@@ -333,7 +355,8 @@ function Judged({
   onExit: () => void;
   onOpenAnchor?: (sourceId: string, page: number | null, quote: string | null) => void;
 }) {
-  const meta = VERDICT_META[judgement.verdict];
+  const noEvidence = judgement.noEvidence === true;
+  const meta = noEvidence ? NO_EVIDENCE_META : VERDICT_META[judgement.verdict];
 
   return (
     <>
@@ -343,19 +366,31 @@ function Judged({
           <span className="orp__verdict-lead">{meta.lead}</span>
         </div>
 
-        <p className="orp__q orp__q--repeat">{question}</p>
+        <p className="orp__q orp__q--repeat">
+          <MathText text={question} />
+        </p>
         <p className="orp__answer-line">
           <span className="orp__label">你的回答</span>
-          {answer}
+          {/* 回答也可能是公式（学生照着题干抄 $f\\circ g$），同样走 MathText */}
+          <MathText text={answer} />
         </p>
 
         {judgement.explanation ? (
-          <p className="orp__explain">{judgement.explanation}</p>
+          <p className="orp__explain">
+            <MathText text={judgement.explanation} />
+          </p>
         ) : null}
 
         {judgement.correction ? (
           <div className="orp__correction">
-            <span className="orp__label">正确说法</span>
+            {/*
+              证据链路给的是「标准答案 + 你错在哪 + 漏了什么」，
+              挂在「正确说法」下会让人以为整段就是一句话的正确答案；
+              旧链路给的才是一段「正确的说法」。按来源切换标题。
+            */}
+            <span className="orp__label">
+              {judgement.correctionKind === 'next-step' ? '正确答案与纠错' : '正确说法'}
+            </span>
             <p className="orp__correction-text">
               <MathText text={judgement.correction} />
             </p>
@@ -366,8 +401,11 @@ function Judged({
           判定依据 —— 这个界面最重要的一块。
           没有它，用户只能看到一个黑箱结论；有了它，即使判定错了
           也能自己发现。所以「引文没通过校验」必须显眼地标出来。
+
+          例外：几乎没作答时**没有依据可摆**（证据全空），
+          这时候再列一块「判定依据」只会让人以为判过了。
         */}
-        {judgement.verdict !== 'correct' ? (
+        {judgement.verdict !== 'correct' && !noEvidence ? (
           <div className="orp__basis">
             <span className="orp__label">判定依据</span>
             {judgement.quotedFromSource ? (
@@ -383,6 +421,15 @@ function Judged({
                   </span>
                 )}
               </>
+            ) : judgement.correctionKind === 'next-step' ? (
+              /*
+               * 证据链路本来就不摘原文 —— 它判的是「有没有举反例 / 说清条件」
+               * 这类事实，不是引用原话。这里说「无法核对」会误导用户，
+               * 改成如实说明依据是什么。
+               */
+              <span className="orp__verified">
+                证据判定不摘原文：依据是上面那三层证据（概念 / 判断 / 推理），不是某句原话。
+              </span>
             ) : (
               <span className="orp__verified orp__verified--bad">
                 ⚠ 模型没有给出原文依据，这个判定无法核对

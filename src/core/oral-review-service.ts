@@ -73,6 +73,7 @@ export class OralReviewService {
       quoteVerified: judgement.quoteVerified,
       explanation: savedAs === 'brief' ? brief.explanation : judgement.explanation,
       correction: savedAs === 'brief' ? brief.correction : judgement.correction,
+      ...(judgement.noEvidence ? { noEvidence: true } : {}),
       savedAs,
       fullText: savedAs === 'full' ? material.text : null,
       createdAt: nowIso(),

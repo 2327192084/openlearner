@@ -48,6 +48,23 @@ export const VERDICT_ADVICE: Record<OralVerdictKey, string> = {
   understanding: '不是没记住，是理解偏了：对照下面的原文，看清它到底在说什么。',
 };
 
+/**
+ * 这条记录该给什么建议。
+ *
+ * 几乎没作答的记录也带着一个 verdict（程序总得算一个），但把
+ * 「结论没记住」「理解偏了」挂上去是错的 —— 那次根本没有可判的内容。
+ */
+export function adviceFor(row: OralReviewRow): string {
+  if (row.noEvidence) return '这次几乎没有作答，看不出记不记得：先自己答一句，再对答案。';
+  return VERDICT_ADVICE[row.verdict];
+}
+
+/** 徽标文字：没作答的记录不显示成「记错了」 */
+export function labelFor(row: OralReviewRow): string {
+  if (row.noEvidence) return '没有作答';
+  return VERDICT_LABEL[row.verdict];
+}
+
 /** 回看列表里的一行（也是筛选的最小单位） */
 export interface OralReviewRow {
   id: string;
@@ -61,8 +78,10 @@ export interface OralReviewRow {
   verdict: OralVerdictKey;
   /** 判定说明（AI 给的） */
   explanation: string;
-  /** 正确的说法 */
+  /** 正确答案与纠错 */
   correction: string;
+  /** 这次几乎没有作答（没答 / 只写「不知道」），不是「记错了」 */
+  noEvidence: boolean;
   /**
    * AI 引用的原文依据。
    *
@@ -111,6 +130,7 @@ export function toRows(records: readonly OralReviewRecord[]): OralReviewRow[] {
       verdict: r.verdict,
       explanation: r.explanation,
       correction: r.correction,
+      noEvidence: r.noEvidence === true,
       quotedFromSource: r.quotedFromSource,
       quoteVerified: r.quoteVerified,
       fullText: r.fullText,

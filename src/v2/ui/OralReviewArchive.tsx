@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { OralReviewRecord } from '@/core/model.ts';
 import {
+  adviceFor,
   anchorText,
   filterRows,
+  labelFor,
   needsQuoteWarning,
   summaryText,
   toRows,
-  VERDICT_ADVICE,
-  VERDICT_LABEL,
   type OralFilter,
   type OralReviewRow,
 } from '@/v2/core/oral-review-view.ts';
+import { MathText } from './MathText.tsx';
 import './oral-archive.css';
 
 /**
@@ -188,9 +189,12 @@ export function OralReviewArchive({ service, onOpenSource, onRemove }: OralRevie
                       aria-expanded={open}
                     >
                       <span className={`oral-archive__verdict oral-archive__verdict--${row.verdict}`}>
-                        {VERDICT_LABEL[row.verdict]}
+                        {labelFor(row)}
                       </span>
-                      <span className="oral-archive__question">{row.question}</span>
+                      <span className="oral-archive__question">
+                        {/* 题面里常有 $g$ 这类公式，纯文本会把 LaTeX 源码显示出来 */}
+                        <MathText text={row.question} />
+                      </span>
                       <span className="oral-archive__meta">
                         {row.whenText}
                         {row.scopeLabel ? ` · ${row.scopeLabel}` : ''}
@@ -202,20 +206,31 @@ export function OralReviewArchive({ service, onOpenSource, onRemove }: OralRevie
                         <section className="oral-archive__block">
                           <h3 className="oral-archive__block-title">你当时的回答</h3>
                           <p className="oral-archive__answer">
-                            {row.answer.trim() || '（没有作答）'}
+                            {row.answer.trim() ? (
+                              <MathText text={row.answer} />
+                            ) : (
+                              '（没有作答）'
+                            )}
                           </p>
                         </section>
 
                         <section className="oral-archive__block">
                           <h3 className="oral-archive__block-title">判定</h3>
-                          <p className="oral-archive__advice">{VERDICT_ADVICE[row.verdict]}</p>
+                          <p className="oral-archive__advice">{adviceFor(row)}</p>
                           {row.explanation ? (
-                            <p className="oral-archive__explain">{row.explanation}</p>
+                            <p className="oral-archive__explain">
+                              <MathText text={row.explanation} />
+                            </p>
                           ) : null}
                           {row.correction ? (
                             <p className="oral-archive__correction">
-                              <span className="oral-archive__correction-label">正确说法：</span>
-                              {row.correction}
+                              {/*
+                                「正确说法」是旧链路的说法；证据链路给的
+                                是「标准答案 + 你错在哪 + 漏了什么」。
+                                记录里不存来源，用一个两边都成立的标题。
+                              */}
+                              <span className="oral-archive__correction-label">正确答案 / 纠错：</span>
+                              <MathText text={row.correction} />
                             </p>
                           ) : null}
                         </section>
@@ -228,7 +243,9 @@ export function OralReviewArchive({ service, onOpenSource, onRemove }: OralRevie
                         <section className="oral-archive__block">
                           <h3 className="oral-archive__block-title">原文依据</h3>
                           {row.quotedFromSource ? (
-                            <p className="oral-archive__quote">{row.quotedFromSource}</p>
+                            <p className="oral-archive__quote">
+                              <MathText text={row.quotedFromSource} />
+                            </p>
                           ) : (
                             <p className="oral-archive__hint">（它没有给出原文依据）</p>
                           )}

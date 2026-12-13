@@ -1609,8 +1609,16 @@ export interface OralReviewRecord {
   quoteVerified: boolean;
   /** 针对这次回答的说明 */
   explanation: string;
-  /** 正确的说法 */
+  /** 正确答案与纠错（2026-12-12 之前的旧记录里是一段「正确的说法」） */
   correction: string;
+  /**
+   * 这次回答**几乎没有可判的证据**（没作答 / 只写了「不知道」）。
+   *
+   * 可选字段：旧记录没有它，一律当 false。
+   * 存下来是为了回看时别把「没答」显示成「记错了」——
+   * 程序总得给一条记录配一个 verdict，但那不等于判过。
+   */
+  noEvidence?: boolean;
   /**
    * 保存形态。
    *

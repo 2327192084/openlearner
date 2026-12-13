@@ -402,6 +402,19 @@ const KP = {
     console.log('  解析块 =', JSON.stringify(reveal).slice(0, 800));
 
     rec('① 逐选项解析整块渲染出来了（.reveal__options 存在）', reveal.hasOptionsBlock === true);
+
+    /*
+     * 2026-12-12：解析块的三态（正确答案 / 你的选择 / 其余选项）原来样式不统一，
+     * 其余选项是深灰块压在米黄纸上。补一张滚到解析块的截图，
+     * 让「统一成正确答案那种卡」这件事有肉眼可核对的证据。
+     */
+    await evalJs(`(() => {
+      const el = document.querySelector('.reveal__options');
+      if (el) el.scrollIntoView({ block: 'center' });
+      return true;
+    })()`);
+    await sleep(500);
+    await shot('02-reveal-options.png');
     rec(
       '① 每个选项都带「为什么」(.reveal__option-why)',
       Array.isArray(reveal.whys) && reveal.whys.length >= 2,

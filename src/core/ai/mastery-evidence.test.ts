@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildCorrection,
+  buildCorrectionText,
   buildEvidenceSystemPrompt,
   buildEvidenceUserPrompt,
+  emptyAnswer,
   emptyEvidence,
   parseEvidence,
+  parseEvidenceBundle,
   scoreEvidence,
   type MasteryEvidence,
 } from './mastery-evidence.ts';
@@ -230,6 +234,87 @@ describe('解析：缺字段容错', () => {
 
   it('JSON 坏掉 → 报错', () => {
     expect(() => parseEvidence('{"conceptEvidence":')).toThrow(/无法解析|找不到 JSON/);
+  });
+});
+
+describe('答案与纠错：不能只给「下一步练什么」', () => {
+  it('**提示词要求写出标准答案与具体错误**', () => {
+    const sys = buildEvidenceSystemPrompt();
+    expect(sys).toContain('modelAnswer');
+    expect(sys).toContain('errorPoints');
+    expect(sys).toContain('missingPoints');
+    /* 仍然不许给分数与结论 —— 答案不是结论 */
+    expect(sys).not.toContain('"verdict"');
+    expect(sys).not.toContain('"score"');
+  });
+
+  it('输出格式里 answer 是独立的一块', () => {
+    const sys = buildEvidenceSystemPrompt();
+    expect(sys).toContain('"answer"');
+    expect(sys).toContain('"modelAnswer": "这道题的标准答案，一到三句"');
+  });
+
+  it('解析出答案：三个字段都读得到', () => {
+    const raw = JSON.stringify({
+      conceptEvidence: { redefinesInOwnWords: false },
+      answer: {
+        modelAnswer: '编码器必须保证解码后能无损还原原数据。',
+        errorPoints: ['把无损失编码说成了有损'],
+        missingPoints: ['没有提到可逆'],
+      },
+    });
+    const { evidence, answer } = parseEvidenceBundle(raw);
+    expect(evidence.conceptEvidence.redefinesInOwnWords).toBe(false);
+    expect(answer.modelAnswer).toContain('无损还原');
+    expect(answer.errorPoints).toEqual(['把无损失编码说成了有损']);
+    expect(answer.missingPoints).toEqual(['没有提到可逆']);
+  });
+
+  it('**没有 answer 字段也不报错**（旧版返回 / 模型漏写）', () => {
+    const { evidence, answer } = parseEvidenceBundle(
+      '{"conceptEvidence":{"redefinesInOwnWords":true}}',
+    );
+    expect(evidence.conceptEvidence.redefinesInOwnWords).toBe(true);
+    expect(answer).toEqual(emptyAnswer());
+  });
+
+  it('answer 里的数组同样过滤空白与非字符串', () => {
+    const { answer } = parseEvidenceBundle(
+      JSON.stringify({ answer: { modelAnswer: '  ', errorPoints: ['  ', 3, '真错误'] } }),
+    );
+    expect(answer.modelAnswer).toBe('');
+    expect(answer.errorPoints).toEqual(['真错误']);
+  });
+
+  it('**有标准答案时，纠错文本先给答案再给错误**', () => {
+    const text = buildCorrectionText(
+      {
+        modelAnswer: '编码器必须可逆。',
+        errorPoints: ['把无损失编码说成了有损'],
+        missingPoints: ['没提可逆'],
+      },
+      emptyEvidence(),
+    );
+    expect(text).toContain('标准答案：编码器必须可逆。');
+    expect(text).toContain('你这次错在：1. 把无损失编码说成了有损');
+    expect(text).toContain('漏掉的关键点：1. 没提可逆');
+    /* 顺序：答案在最前 */
+    expect(text.indexOf('标准答案')).toBeLessThan(text.indexOf('你这次错在'));
+  });
+
+  it('模型没给答案时退回「下一步练什么」的待办，不留空白', () => {
+    const ev = emptyEvidence();
+    const text = buildCorrectionText(emptyAnswer(), ev);
+    expect(text).toBe(buildCorrection(ev));
+    expect(text.length).toBeGreaterThan(0);
+  });
+
+  it('只给答案、没有错误点时也要能读', () => {
+    const text = buildCorrectionText(
+      { modelAnswer: '可逆。', errorPoints: [], missingPoints: [] },
+      emptyEvidence(),
+    );
+    expect(text).toBe('标准答案：可逆。');
   });
 });
 

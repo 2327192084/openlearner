@@ -118,6 +118,33 @@ export function emptyEvidence(): MasteryEvidence {
   };
 }
 
+/**
+ * 判定时顺带让模型写出的「答案与纠错」。
+ *
+ * ## 为什么证据之外还要这一块
+ *
+ * 证据只能说明「怎么判的」，用户拿不到这道题的正确答案 ——
+ * 他会觉得「答非所问」（2026-12-12 用户反馈）。
+ * 所以让模型顺手写出标准答案与具体错误，界面再分块展示：
+ * 证据解释判定，答案解释「对的到底是什么」。
+ *
+ * 字段名刻意避开 `verdict` / `score`：提示词的测试断言里
+ * 这两个词不许出现在 system prompt 中（防止模型自己下结论）。
+ */
+export interface EvidenceAnswer {
+  /** 这道题的标准答案（尽量用材料里的话，一到三句） */
+  modelAnswer: string;
+  /** 这次回答里**具体错在哪**（只列与公认定义/结论相悖的点） */
+  errorPoints: string[];
+  /** 这道题**该答而没答**的关键点 */
+  missingPoints: string[];
+}
+
+/** 一份空的答案（模型没给 / 旧版返回没有这一块） */
+export function emptyAnswer(): EvidenceAnswer {
+  return { modelAnswer: '', errorPoints: [], missingPoints: [] };
+}
+
 // ---------------------------------------------------------------------------
 // 打分
 // ---------------------------------------------------------------------------
@@ -413,6 +440,20 @@ export function buildEvidenceSystemPrompt(): string {
     '那是**反事实推理**，不是逻辑链断裂。不要因此判 completeChain=false，',
     '也不要把它归进 fallacyTypes。',
     '',
+    '## 证据之外，还要写出答案与纠错',
+    '',
+    '证据只说明「怎么判的」，学生还需要知道**对的到底是什么**。所以再写三样：',
+    '',
+    '- modelAnswer：这道题的**标准答案**。用材料里的话，一到三句，直接回答问题本身。',
+    '  材料没有明说时按公认定义写，不要编造材料没提的细节。',
+    '- errorPoints：这次回答里**具体错在哪**，一条一个点（例：「把无损失编码说成了有损」）。',
+    '  只写与公认定义 / 结论实质相悖的地方；没答错就给空数组。',
+    '- missingPoints：这道题**该答而没答**的关键点，一条一个点。',
+    '  学生完全没作答时，就把这道题的关键点列出来 —— 那正是他要补的。',
+    '',
+    '这三样是给学生照着改的：要具体，不要写「再深入思考一下」这种空话。',
+    '它们不是分数也不是结论，不违反上面「不要下结论」的要求。',
+    '',
     '## 输出格式',
     '',
     '严格输出一个 JSON 对象，不要 markdown 围栏、不要解释：',
@@ -438,6 +479,11 @@ export function buildEvidenceSystemPrompt(): string {
     '    "distinguishesDeductiveInductive": true 或 false,',
     '    "considersCounterfactuals": true 或 false,',
     '    "fallacyTypes": ["谬误类型，无则空数组"]',
+    '  },',
+    '  "answer": {',
+    '    "modelAnswer": "这道题的标准答案，一到三句",',
+    '    "errorPoints": ["这次回答里具体错在哪，无则空数组"],',
+    '    "missingPoints": ["该答而没答的关键点，无则空数组"]',
     '  }',
     '}',
   ].join('\n');
@@ -516,6 +562,31 @@ export function buildCorrection(ev: MasteryEvidence): string {
   return todo.slice(0, 3).join('；') + '。';
 }
 
+/**
+ * 把「答案与纠错」拼成一段可存库、可读的文本。
+ *
+ * ## 为什么不能只留 buildCorrection
+ *
+ * `buildCorrection` 是**待办**（「你该举一个反例」），它回答了
+ * 「下一步练什么」，但没回答「这道题的正确答案是什么、我错在哪」——
+ * 用户的原话是「我需要它给我回答正确答案，并纠正我的错误」。
+ *
+ * 有模型给的答案就优先用它；模型没给（旧版返回 / 漏写）才退回待办，
+ * 这样界面永远有内容，不会出现空白块。
+ */
+export function buildCorrectionText(answer: EvidenceAnswer, ev: MasteryEvidence): string {
+  const lines: string[] = [];
+  if (answer.modelAnswer) lines.push(`标准答案：${answer.modelAnswer}`);
+  if (answer.errorPoints.length > 0) {
+    lines.push(`你这次错在：${answer.errorPoints.map((p, i) => `${i + 1}. ${p}`).join('；')}`);
+  }
+  if (answer.missingPoints.length > 0) {
+    lines.push(`漏掉的关键点：${answer.missingPoints.map((p, i) => `${i + 1}. ${p}`).join('；')}`);
+  }
+  if (lines.length === 0) return buildCorrection(ev);
+  return lines.join('\n');
+}
+
 // ---------------------------------------------------------------------------
 // 解析
 // ---------------------------------------------------------------------------
@@ -527,16 +598,19 @@ const asStrs = (v: unknown): string[] =>
     ? v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0).map((x) => x.trim())
     : [];
 
+/** 一次判定拿到的完整结果：证据 + 答案与纠错 */
+export interface EvidenceBundle {
+  evidence: MasteryEvidence;
+  answer: EvidenceAnswer;
+}
+
 /**
- * 解析模型输出的证据。
+ * 解析模型输出的「证据 + 答案」。
  *
- * ## 容错策略：缺字段当 false，别当错误
- *
- * 模型少给一个布尔是常有的事。那一个字段按 false（「没有观察到」）处理，
- * 比整条判定作废要好 —— 因为其它十几个字段仍然有效。
- * 但如果**整个 JSON 都没有**，那确实该报错（提示词或服务出了问题）。
+ * `answer` 缺了不算错误：旧版提示词、或模型漏写，界面会退回
+ * 「该补什么」的旧文案（`buildCorrection`）。只有整个 JSON 都没有才报错。
  */
-export function parseEvidence(raw: string): MasteryEvidence {
+export function parseEvidenceBundle(raw: string): EvidenceBundle {
   const json = extractJson(raw);
   if (!json) throw new Error('模型返回里找不到 JSON，判定没生成成功。');
 
@@ -548,6 +622,15 @@ export function parseEvidence(raw: string): MasteryEvidence {
   }
 
   const o = (parsed ?? {}) as Record<string, unknown>;
+  return { evidence: readEvidence(o), answer: readAnswer(o) };
+}
+
+/** 只要证据（不需要答案与纠错时用） */
+export function parseEvidence(raw: string): MasteryEvidence {
+  return parseEvidenceBundle(raw).evidence;
+}
+
+function readEvidence(o: Record<string, unknown>): MasteryEvidence {
   const c = (o.conceptEvidence ?? {}) as Record<string, unknown>;
   const j = (o.judgmentEvidence ?? {}) as Record<string, unknown>;
   const r = (o.reasoningEvidence ?? {}) as Record<string, unknown>;
@@ -575,6 +658,15 @@ export function parseEvidence(raw: string): MasteryEvidence {
       considersCounterfactuals: asBool(r.considersCounterfactuals),
       fallacyTypes: asStrs(r.fallacyTypes),
     },
+  };
+}
+
+function readAnswer(o: Record<string, unknown>): EvidenceAnswer {
+  const a = (o.answer ?? {}) as Record<string, unknown>;
+  return {
+    modelAnswer: typeof a.modelAnswer === 'string' ? a.modelAnswer.trim().slice(0, 600) : '',
+    errorPoints: asStrs(a.errorPoints).slice(0, 5),
+    missingPoints: asStrs(a.missingPoints).slice(0, 5),
   };
 }
 

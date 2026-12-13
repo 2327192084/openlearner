@@ -88,6 +88,12 @@ const EV_CONCEPT_ONLY = {
     considersCounterfactuals: false,
     fallacyTypes: [],
   },
+  /* 2026-12-12：证据之外还要给「这道题的答案 + 错在哪」 */
+  answer: {
+    modelAnswer: '线性表是由 n 个数据元素构成的有限序列，n 为表长。',
+    errorPoints: [],
+    missingPoints: ['没有点明「有限」这个前提'],
+  },
 };
 
 /** 有实质概念错误 → 期望 understanding */
@@ -114,9 +120,52 @@ const EV_CONCEPT_ERROR = {
     considersCounterfactuals: false,
     fallacyTypes: [],
   },
+  answer: {
+    modelAnswer: '线性表是由 n 个数据元素构成的有限序列，n 为表长。',
+    errorPoints: ['把「有限序列」说成了「可以有无限多个元素」'],
+    missingPoints: [],
+  },
+};
+
+/** 三层全空 —— 模拟「学生只写了不知道」，期望界面说「没有作答」而不是「记错了」 */
+const EV_EMPTY = {
+  conceptEvidence: {
+    redefinesInOwnWords: false,
+    distinguishesSimilarConcepts: false,
+    givesCounterExamples: false,
+    vagueTerms: [],
+    conceptErrors: [],
+  },
+  judgmentEvidence: {
+    considersConditions: false,
+    distinguishesFactOpinion: false,
+    usesQualifiers: false,
+    absolutistCount: 0,
+    judgmentErrors: [],
+  },
+  reasoningEvidence: {
+    providesPremises: false,
+    completeChain: false,
+    identifiesAssumptions: false,
+    distinguishesDeductiveInductive: false,
+    considersCounterfactuals: false,
+    fallacyTypes: [],
+  },
+  answer: {
+    modelAnswer: '线性表是由 n 个数据元素构成的有限序列，n 为表长。',
+    errorPoints: [],
+    missingPoints: ['没有说出定义'],
+  },
 };
 
 let currentEvidence = EV_CONCEPT_ONLY;
+/**
+ * 出题请求返回的问题。
+ *
+ * 默认是普通中文题面；第 12 段会换成带 LaTeX 的题面，
+ * 验证题面走的是 MathText 而不是纯文本（2026-12-12 修的第三个 bug）。
+ */
+let askQuestion = '线性表为什么必须是有限序列？';
 /** 让证据 JSON 坏掉，验证兜底 */
 let breakEvidence = false;
 
@@ -165,7 +214,7 @@ function startFakeModel() {
           correction: '这是旧判定的纠正',
         });
       } else if (kind === 'ask') {
-        content = '线性表为什么必须是有限序列？';
+        content = askQuestion;
       } else {
         content = '线性表是有限序列';
       }
@@ -449,6 +498,32 @@ function startFakeModel() {
     })()`);
     rec('**「提问式复习」按钮存在且可点**（volumes 非空才有）', !!oralBtn);
 
+    /*
+     * 3.5 过「怎么提问？」两级入口（OralEntryChooser，2026-11-19 加的）。
+     *
+     * 点「提问式复习」只是**展开**这个面板，不点里面的按钮就不会出题。
+     * 脚本原来直接等 `.orp__q`，结果整条链路 29 条断言全红 —— 不是代码坏了，
+     * 是少走了一步真实 UI。
+     *
+     * 选「随机一条」：它走「从全部知识点随机抽一条」，不依赖勾选，
+     * 最接近用户随手点进来就练的场景。
+     */
+    const chooserShown = await waitFor(
+      `(() => (document.querySelector(".oral-entry") ? true : null))()`,
+      8000,
+      '怎么提问面板',
+    ).catch(() => false);
+    rec('**点「提问式复习」后出现「怎么提问？」入口**', !!chooserShown);
+
+    const pickedRandom = await evalJs(`(() => {
+      const b = [...document.querySelectorAll(".oral-entry__btn")]
+        .find((x) => x.textContent.trim() === "随机一条");
+      if (!b || b.disabled) return false;
+      b.click();
+      return true;
+    })()`);
+    rec('**能点「随机一条」进入问答**', !!pickedRandom);
+
     /* 4. 等出题完成（真代码 handleOralAsk → 假模型） */
     const hasQuestion = await waitFor(
       `(() => {
@@ -493,6 +568,7 @@ function startFakeModel() {
           explain: (document.querySelector(".orp__explain")?.textContent ?? "").trim(),
           basis: (document.querySelector(".orp__basis")?.textContent ?? "").trim(),
           correction: (document.querySelector(".orp__correction-text")?.textContent ?? "").trim(),
+          correctionLabel: (document.querySelector(".orp__correction .orp__label")?.textContent ?? "").trim(),
         };
       })()`,
       30000,
@@ -534,9 +610,24 @@ function startFakeModel() {
       judged?.basis ?? '',
     );
     rec(
-      '证据链路下 correction 有内容（buildCorrection 生效）',
+      '证据链路下 correction 有内容',
       !!judged && judged.correction.length > 0,
       judged?.correction ?? '',
+    );
+    /*
+     * 用户的原话：「我需要它给我回答正确答案，并纠正我的错误」。
+     * 之前 correction 是「试着用自己的话重述一遍」这种待办清单 ——
+     * 没有答案，所以看起来答非所问。现在必须是真答案。
+     */
+    rec(
+      '**纠错块里有标准答案**（不是「下一步练什么」的待办）',
+      !!judged && judged.correction.includes('标准答案：'),
+      judged?.correction ?? '',
+    );
+    rec(
+      '纠错块标题改成「正确答案与纠错」',
+      judged?.correctionLabel === '正确答案与纠错',
+      judged?.correctionLabel ?? '',
     );
 
     /* 7. 保存并读库 —— 证明真的落库，且库里与界面一致 */
@@ -658,8 +749,8 @@ function startFakeModel() {
      * 放在 correct 那次会得到空串，误判成 bug。
      */
     rec(
-      '**如实显示「模型没有给出原文依据」**（不编造引文）',
-      !!judged2 && judged2.basis.includes('没有给出原文依据'),
+      '**证据链路如实说明「依据是三层证据，不是某句原话」**（不编造引文、也不谎称无法核对）',
+      !!judged2 && judged2.basis.includes('证据判定不摘原文'),
       judged2?.basis ?? '',
     );
     await shot('04-judged-understanding.png');
@@ -705,7 +796,11 @@ function startFakeModel() {
       `(() => {
         const tag = document.querySelector(".orp__verdict-tag");
         if (!tag) return null;
-        return { label: tag.textContent.trim(), explain: (document.querySelector(".orp__explain")?.textContent ?? "").trim() };
+        return {
+          label: tag.textContent.trim(),
+          explain: (document.querySelector(".orp__explain")?.textContent ?? "").trim(),
+          basis: (document.querySelector(".orp__basis")?.textContent ?? "").trim(),
+        };
       })()`,
       30000,
       '兜底判定',
@@ -724,6 +819,15 @@ function startFakeModel() {
       '**兜底那条走的是旧判定内容**（界面说明是旧判定的文本）',
       !!judged3 && judged3.explain.includes('旧判定'),
       judged3?.explain ?? '',
+    );
+    /*
+     * 旧判定本该给逐字引文；假模型给了引文但材料里没有 → 界面必须标出来。
+     * 这条断言只能放在兜底轮：证据链路那轮走的是「不摘原文」的说明。
+     */
+    rec(
+      '**旧判定给了引文但核对不过 → 界面明说「没找到」**',
+      !!judged3 && judged3.basis.includes('没找到'),
+      judged3?.basis ?? '',
     );
     await shot('05-fallback.png');
     breakEvidence = false;
@@ -759,6 +863,112 @@ function startFakeModel() {
       !!lastEv && lastEv.user.includes('随便答一句'),
       '',
     );
+
+    /* ---------- 11. 只写「不知道」→ 不能说「记错了」，但要给答案 ---------- */
+    currentEvidence = EV_EMPTY;
+    await evalJs(`(() => {
+      const b = [...document.querySelectorAll("button")]
+        .find((x) => x.textContent.trim() === "再来一题");
+      if (b) { b.click(); return true; }
+      return false;
+    })()`);
+    await waitFor(
+      `(() => { const q = document.querySelector(".orp__q"); return q && q.textContent.trim().length > 0 ? true : null; })()`,
+      25000,
+      '第四题',
+    ).catch(() => null);
+    await evalJs(`(() => {
+      const ta = document.querySelector("textarea.orp__input");
+      if (!ta) return false;
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
+      setter.call(ta, "不知道");
+      ta.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    })()`);
+    await SLEEP(400);
+    await evalJs(`(() => {
+      const b = [...document.querySelectorAll("button")]
+        .find((x) => x.textContent.trim() === "提交回答");
+      if (b && !b.disabled) { b.click(); return true; }
+      return false;
+    })()`);
+
+    const judged4 = await waitFor(
+      `(() => {
+        const tag = document.querySelector(".orp__verdict-tag");
+        if (!tag) return null;
+        return {
+          label: tag.textContent.trim(),
+          lead: (document.querySelector(".orp__verdict-lead")?.textContent ?? "").trim(),
+          explain: (document.querySelector(".orp__explain")?.textContent ?? "").trim(),
+          basis: (document.querySelector(".orp__basis")?.textContent ?? "").trim(),
+          correction: (document.querySelector(".orp__correction-text")?.textContent ?? "").trim(),
+        };
+      })()`,
+      30000,
+      '没作答判定',
+    ).catch(() => null);
+    rec(
+      '**只写「不知道」→ 界面显示「没有作答」，不是「记忆错误」**',
+      judged4?.label === '没有作答',
+      judged4?.label ?? '',
+    );
+    rec(
+      '没作答时不再说「你想起来了，但记岔了」',
+      !!judged4 && !judged4.lead.includes('记岔了'),
+      judged4?.lead ?? '',
+    );
+    rec(
+      '没作答时仍然给出标准答案（用户要的是答案，不是空手）',
+      !!judged4 && judged4.correction.includes('标准答案：'),
+      judged4?.correction ?? '',
+    );
+    rec(
+      '没作答时不再说「判定无法核对」（证据链路本来就不摘原文）',
+      !!judged4 && !judged4.basis.includes('无法核对'),
+      judged4?.basis ?? '',
+    );
+    await shot('06-no-evidence.png');
+
+    /* ---------- 12. 题面带 LaTeX → 必须渲染成公式，不能吐源码 ---------- */
+    /*
+     * 用户截图里的原题：
+     *   函数 $g$ 与函数 $f\circ g$ 能构成复合函数 $f \circ g$ 的条件是什么？
+     * 修复前 .orp__q 是 {phase.question} 纯文本，页面上原样显示 `$g$`。
+     */
+    askQuestion =
+      '函数 $g$ 与函数 $f$ 能构成复合函数 $f\\circ g$ 的条件是什么？';
+    await evalJs(`(() => {
+      const b = [...document.querySelectorAll("button")]
+        .find((x) => x.textContent.trim() === "再来一题");
+      if (b) { b.click(); return true; }
+      return false;
+    })()`);
+
+    const mathQ = await waitFor(
+      `(() => {
+        const q = document.querySelector(".orp__q");
+        if (!q || !q.textContent.trim()) return null;
+        return {
+          text: q.textContent.trim(),
+          katex: q.querySelectorAll(".katex").length,
+          hasDollar: q.textContent.includes("$"),
+        };
+      })()`,
+      25000,
+      '公式题面',
+    ).catch(() => null);
+    rec(
+      '**题面带 $...$ → 渲染出 KaTeX（不是源码）**',
+      !!mathQ && mathQ.katex > 0,
+      mathQ ? 'katex=' + mathQ.katex + ' text=' + mathQ.text : '',
+    );
+    rec(
+      '题面文本里不再残留 `$`',
+      !!mathQ && mathQ.hasDollar === false,
+      mathQ?.text ?? '',
+    );
+    await shot('07-math-question.png');
 
     console.log('\n=== 结果：' + pass + ' 通过 / ' + fail + ' 失败 ===');
     console.log('  截图目录：' + SHOTS);

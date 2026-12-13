@@ -283,6 +283,30 @@ export interface OralJudgement {
    * 找不到就说明它的依据不可靠，界面必须标出来。
    */
   quoteVerified: boolean;
+  /**
+   * 这次回答**几乎没有可判的证据**（没作答、或只写了「不知道」）。
+   *
+   * 为什么单独标出来：证据全空时程序只能判出 memory / understanding，
+   * 但那不是「记岔了」，是「没答」—— 界面必须换一套说法，
+   * 否则用户看到「你想起来了，但记岔了」会觉得莫名其妙。
+   */
+  noEvidence?: boolean;
+  /**
+   * `correction` 这段文字的语义。
+   *
+   * - `statement`：旧的「正确的说法」（模型直接写的整段答案）
+   * - `next-step`：证据链路给的「正确答案 + 你错在哪 + 漏了什么」
+   *
+   * 界面按它切换小标题，不然「下一步怎么补」的内容挂在「正确说法」下
+   * 会显得答非所问。
+   */
+  correctionKind?: 'statement' | 'next-step';
+  /** 这道题的标准答案（证据链路给的；旧链路没有） */
+  modelAnswer?: string;
+  /** 这次回答里具体错在哪，一条一个点 */
+  errorPoints?: string[];
+  /** 这道题该答而没答的关键点 */
+  missingPoints?: string[];
 }
 
 /**
