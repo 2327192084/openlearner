@@ -2808,6 +2808,23 @@ interface PlanDraft {
         sourceRoute?: unknown;
       };
 
+      /*
+       * 2026-12-17：`sourceTrees` 是**显式空表**时就是用户把地图全删了。
+       * `readTreeMap` 会回退到旧的 `sourceTree`（有单测钉着那条回退语义），
+       * 于是删光之后旧地图会被「复活」并重新出现在首页/地图页。
+       * 所以这里先判空表：空表 = 没有地图，不再走旧字段迁移。
+       * 只有 `sourceTrees` 从没写过（undefined）才继续迁移旧路线。
+       */
+      if (
+        raw.sourceTrees &&
+        typeof raw.sourceTrees === 'object' &&
+        !Array.isArray(raw.sourceTrees) &&
+        Object.keys(raw.sourceTrees as Record<string, unknown>).length === 0
+      ) {
+        setTrees({});
+        return;
+      }
+
       const map = readTreeMap(raw);
       if (Object.keys(map).length > 0) {
         setTrees(map);
@@ -2871,7 +2888,8 @@ interface PlanDraft {
   }, [library, sourceService]);
 
   useEffect(() => {
-    if (page !== 'flow' && page !== 'mapTree') return;
+    /* 2026-12-17：首页「学习地图」块要显示地图进度，进首页也要读地图 */
+    if (page !== 'flow' && page !== 'mapTree' && page !== 'today') return;
     void loadTrees();
   }, [page, loadTrees]);
 
@@ -5119,12 +5137,12 @@ interface PlanDraft {
            * 对应的题组、错题或是资料页面，不用再到对于功能栏打开」。
            *
            * 三个去处各不相同，映射表在 home-row-target.ts（有单测）：
-           *  - 题组进度行 → 学习地图并展开那份资料（那块统计的是题目）
+           *  - 学习地图行 → 进那张地图的二级页（2026-12-17 替换掉「题组进度」）
            *  - 资料阅读行 → 直接打开阅读器并回到上次那一页
            *  - 错题行     → 错题页并展开+滚动+高亮到那一题
            */
           /**
-           * 首页「题组进度」那一行 → 学习地图。
+           * 首页「学习地图」那一行 → 那张地图的二级页。
            *
            * ## 2026-11-22 改了落点
            *
@@ -5197,6 +5215,7 @@ interface PlanDraft {
           decks={decks}
           knowledge={knowledge}
           sourceService={sourceService}
+          trees={trees}
           widgets={homeWidgets}
           quote={dailyQuote}
           todos={homeTodos}

@@ -335,7 +335,7 @@ const readerPage = (evalJs) =>
       return {
         headings: h2s,
         hasOldLabel: body.indexOf('资料进度') >= 0,
-        hasZuzhang: body.indexOf('题组进度') >= 0,
+        hasMapSection: body.indexOf('学习地图') >= 0,
         hasReading: body.indexOf('资料阅读') >= 0,
         readLabelShown: [...document.querySelectorAll('.dash-source__pct')].map(x => (x.innerText || '').trim()).filter(t => t.indexOf('到过') >= 0),
       };
@@ -345,7 +345,7 @@ const readerPage = (evalJs) =>
   });
 
   record('首页不再出现「资料进度」这个名不副实的标题', home.hasOldLabel === false, JSON.stringify(home.headings));
-  record('★ 改名为「题组进度」', home.hasZuzhang === true, JSON.stringify(home.headings));
+  record('★ 首页有「学习地图」块（2026-12-17 替换掉「题组进度」）', home.hasMapSection === true, JSON.stringify(home.headings));
   record('★ 新增真正的「资料阅读」块', home.hasReading === true, JSON.stringify(home.headings));
   record(
     '「资料阅读」显示「到过第 N/M 页」（不写「已读」，因为跳读也算）',

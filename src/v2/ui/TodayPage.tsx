@@ -15,7 +15,7 @@
  * | 区块 | 数据来源 |
  * | --- | --- |
  * | 今天的安排 | `todayOverview`：到期 / 可学 / 今天已做 / 正确率 |
- * | 题组进度 | `buildStudyMap`：按资料 → 章节汇总**题目**掌握度 |
+ * | 学习地图 | `settings.sourceTrees`：每张地图的小节完成度（2026-12-17 替换掉「题组进度」） |
  * | 资料阅读 | `Source.readProgress`：读过 = 翻到过的最远页码（2026-11-13） |
  * | 最近在练的题 | `reviewLogs` 里最近几天做过、或答错的题 |
  *
@@ -29,10 +29,11 @@
  * 改名之后新增了真正的「资料阅读」块，数据来自 `Source.readProgress`。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ReviewService, TodayOverview } from '@/v2/core/review-service.ts';
 import { masteryLabel } from '@/v2/core/srs.ts';
-import { mapLabel, weakestChapter, type StudyMap } from '@/v2/core/study-map.ts';
+import type { SourceTreeMap } from '@/v2/core/source-tree-store.ts';
+import { homeMapRows, type HomeMapRow } from './home-map-progress.ts';
 import type { Card } from '@/v2/core/cards.ts';
 import { recentDecksOf, type RecentDeck } from './recent-decks.ts';
 import type { KnowledgeService } from '@/core/knowledge/service.ts';
@@ -89,6 +90,14 @@ export interface TodayPageProps {
   onOpenMapSource?: (sourceId: string) => void;
   /** 打开某份资料的阅读器（可带页码 —— 首页写着「到过第 N 页」就要真的到那页） */
   onOpenSourceAt?: (source: Source, page?: number) => void;
+  /**
+   * 学习地图表（2026-12-17）。
+   *
+   * 首页原来那块「题组进度」统计的是题目掌握度，用户要求删掉、换成
+   * 学习地图的进度。地图存在 settings.sourceTrees，由 App 统一读出来传进来；
+   * 已删资料的地图由 `homeMapRows` 按资料标题过滤掉。
+   */
+  trees?: SourceTreeMap;
   /** 打开错题页并定位到这一道题 */
   onOpenWrongCard?: (cardId: string) => void;
   /* ---- 装配学习地图需要的东西 ---- */
@@ -149,6 +158,7 @@ export function TodayPage(props: TodayPageProps) {
     decks,
     knowledge,
     sourceService,
+    trees = {},
     widgets = DEFAULT_WIDGETS,
     quote = null,
     todos = [],
@@ -171,6 +181,8 @@ export function TodayPage(props: TodayPageProps) {
    * （读过 = 翻到过的最远页码，口径由用户 2026-11-13 定）。
    */
   const [readRows, setReadRows] = useState<Source[]>([]);
+  /** 现存资料的 id → 标题（首页学习地图那块用来滤掉已删资料的地图） */
+  const [sourceTitles, setSourceTitles] = useState<ReadonlyMap<string, string>>(new Map());
   const [recentDecks, setRecentDecks] = useState<RecentDeck[]>([]);
   const [wrongPreview, setWrongPreview] = useState<WrongPreview[]>([]);
   /** 今日学习卡汇总（到期/薄弱分开）。null 表示还没算出来 */
@@ -185,6 +197,7 @@ export function TodayPage(props: TodayPageProps) {
       setOverview(o);
 
       const titleById = new Map(sources.map((s) => [s.id, s.title]));
+      setSourceTitles(titleById);
 
       const [snap, logs, wrongRows, deckList] = await Promise.all([
         buildSnapshot({
@@ -407,28 +420,28 @@ export function TodayPage(props: TodayPageProps) {
           </div>
         </section>
 
-        {/* ==================== 二、题组进度 ==================== */}
+        {/* ==================== 二、学习地图进度 ==================== */}
         {/*
-          原来的标题是「资料进度」，但里面每一行都是
-          「10 道 · 已学 5 · 2 道到期」——**全部来自题目**。
-          用户 2026-11-13 指出：「不符合实际情况，应更名为题组进度。」
-          改名之后，「资料进度」这个名字留给下面那块真正的阅读进度。
+          2026-12-17 用户截图了这块「题组进度」，要求：
+          「这块区域内容需要删掉，用学习地图来替代，显示学习地图的进度，
+           同时被删除的地图/题组不能显示在主页。」
+          原来那块统计的是题目掌握度，资料被删后还会露出裸的 source_xxx；
+          现在按 settings.sourceTrees 算每张地图的小节完成度，已删资料的地图不显示。
         */}
-        {snapshot ? (
-          <section className="dash-section">
-            <h2 className="dash-h2">
-              题组进度
-              <button type="button" className="dash-more" onClick={onOpenMap}>
-                学习地图 →
-              </button>
-            </h2>
-            <SourceProgress
-              map={snapshot.map}
-              onOpenMap={onOpenMap}
-              {...(onOpenMapSource ? { onOpenMapSource } : {})}
-            />
-          </section>
-        ) : null}
+        <section className="dash-section">
+          <h2 className="dash-h2">
+            学习地图
+            <button type="button" className="dash-more" onClick={onOpenMap}>
+              全部地图 →
+            </button>
+          </h2>
+          <MapProgress
+            trees={trees}
+            sourceTitles={sourceTitles}
+            onOpenMap={onOpenMap}
+            {...(onOpenMapSource ? { onOpenMapSource } : {})}
+          />
+        </section>
 
         {/* ==================== 二·B、阅读进度（真正的那个） ==================== */}
         <section className="dash-section">
@@ -640,55 +653,51 @@ export function TodayPage(props: TodayPageProps) {
 }
 
 /**
- * 题组进度：弱的排前面，每行一个掌握度条。
+ * 学习地图进度：每行一张地图，显示小节完成度（2026-12-17）。
  *
- * 每行可点（2026-11-13 深夜，用户要求「点了直接跳到对应的地方」）——
- * 去**学习地图并展开这份资料**，因为这块统计的是题目掌握度，
- * 不是阅读位置（那在下面那块）。
- *
- * ⚠️ 有一行点不了，是故意的：`__none__` 是「随机或手工题库」这个
- * **虚拟分组**（整库随机出的题、手工建的题组都没有归属资料，
- * 见 study-map.ts:226）。它没有对应的资料，点进去必然是一个空页面。
- * 所以那种行仍是纯展示，但鼠标样式也不做可点的暗示。
+ * 用户要求把「题组进度」那块换成学习地图的进度。一行 = 一张地图，
+ * 点击 → 打开那张地图（`onOpenMapSource`）；地图已删 → `trees` 里就没有它；
+ * 资料已删 → `homeMapRows` 按资料标题过滤掉，既不显示也不露裸 id。
  */
-function SourceProgress({
-  map,
+function MapProgress({
+  trees,
+  sourceTitles,
   onOpenMap,
   onOpenMapSource,
 }: {
-  map: StudyMap;
+  trees: SourceTreeMap;
+  sourceTitles: ReadonlyMap<string, string>;
   onOpenMap: () => void;
   onOpenMapSource?: (sourceId: string) => void;
 }) {
-  const weakest = useMemo(() => weakestChapter(map), [map]);
+  const { rows, rest } = homeMapRows({ trees, sourceTitles });
 
-  if (map.sources.length === 0) {
+  if (rows.length === 0) {
     return (
       <p className="dash-empty">
-        题库里还没有已发布的题。
+        还没有学习地图。
         <button type="button" className="btn-text" onClick={onOpenMap}>
-          去学习地图看看
+          去学习地图建一张
         </button>
       </p>
     );
   }
 
-  /** 行内容（两种容器共用，避免复制一遍三行 span） */
-  const rowBody = (s: StudyMap['sources'][number]) => (
+  const rowBody = (r: HomeMapRow) => (
     <>
       <div className="dash-source__line">
-        <span className="dash-source__title">{s.title}</span>
-        <span className={`dash-source__pct${s.mastery === 0 && s.learned === 0 ? ' dash-source__pct--zero' : ''}`}>
-          {mapLabel(s.mastery, s.learned > 0, s.wrong > 0)}
+        <span className="dash-source__title">{r.title}</span>
+        <span
+          className={`dash-source__pct${r.sectionsDone === 0 ? ' dash-source__pct--zero' : ''}`}
+        >
+          {Math.round(r.ratio * 100)}%
         </span>
       </div>
       <div className="dash-source__bar" aria-hidden="true">
-        <span style={{ width: `${Math.round(s.mastery * 100)}%` }} />
+        <span style={{ width: `${Math.round(r.ratio * 100)}%` }} />
       </div>
       <div className="dash-source__meta">
-        {s.total} 道 · 已学 {s.learned}
-        {s.due > 0 ? ` · ${s.due} 道到期` : ''}
-        {s.wrong > 0 ? ` · ${s.wrong} 道错着` : ''}
+        已完成 {r.sectionsDone} / {r.sections} 小节 · {r.chapters} 章
       </div>
     </>
   );
@@ -696,41 +705,27 @@ function SourceProgress({
   return (
     <>
       <ul className="dash-sources">
-        {map.sources.slice(0, 4).map((s) => {
-          const canOpen = s.sourceId !== '__none__' && !!onOpenMapSource;
-          return (
-            <li key={s.key} className="dash-source">
-              {canOpen ? (
-                <button
-                  type="button"
-                  className="dash-source__link"
-                  onClick={() => onOpenMapSource(s.sourceId)}
-                  title={`在学习地图里看「${s.title}」的题目掌握度`}
-                >
-                  {rowBody(s)}
-                </button>
-              ) : (
-                <div className="dash-source__static">{rowBody(s)}</div>
-              )}
-            </li>
-          );
-        })}
+        {rows.map((r) => (
+          <li key={r.sourceId} className="dash-source">
+            {onOpenMapSource ? (
+              <button
+                type="button"
+                className="dash-source__link"
+                onClick={() => onOpenMapSource(r.sourceId)}
+                title={`打开「${r.title}」的学习地图`}
+              >
+                {rowBody(r)}
+              </button>
+            ) : (
+              <div className="dash-source__static">{rowBody(r)}</div>
+            )}
+          </li>
+        ))}
       </ul>
 
-      {weakest ? (
-        <p className="dash-weak">
-          最该补的是 <strong>{weakest.chapter.title}</strong>
-          {/* 档位与「练过几道」必须自洽：都从 learned 派生，不并列两句互相打脸的话 */}
-          （{mapLabel(weakest.chapter.mastery, weakest.chapter.learned > 0, weakest.chapter.wrong > 0)}，
-          {weakest.chapter.learned > 0
-            ? `${weakest.chapter.learned}/${weakest.chapter.total} 道练过`
-            : `还没开始，共 ${weakest.chapter.total} 道题`}）
-        </p>
-      ) : null}
-
-      {map.sources.length > 4 ? (
+      {rest > 0 ? (
         <button type="button" className="btn-text dash-more-bottom" onClick={onOpenMap}>
-          还有 {map.sources.length - 4} 份资料 · 看完整地图
+          还有 {rest} 张地图 · 看全部
         </button>
       ) : null}
     </>

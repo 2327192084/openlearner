@@ -13,7 +13,7 @@
  * 所以每一步都要验「落到了**那一个**具体对象上」：
  *
  *  - 资料阅读行 → 阅读器打开，且**页码 = 首页写的那一页**
- *  - 题组进度行 → 学习地图里那一份资料被高亮（.map-src--focus）
+ *  - 学习地图行 → 打开那一份资料的地图（.map-tree-page 的标题 = 点的资料）
  *  - 错题行     → 错题页里那一题被高亮（.wbk-item--focus）且已滚进视口
  *
  * 另外两点：
@@ -157,8 +157,9 @@ const goHome = (evalJs) =>
       };
     })()`);
     record(
-      '首页有「题组进度」和「资料阅读」两块内容',
-      sections.titles.some((t) => t.indexOf('题组进度') !== -1),
+      '首页有「学习地图」和「资料阅读」两块内容（2026-12-17 起「题组进度」已换成学习地图）',
+      sections.titles.some((t) => t.indexOf('学习地图') !== -1) &&
+        sections.titles.some((t) => t.indexOf('资料阅读') !== -1),
       JSON.stringify(sections.titles),
     );
     await shot('01-home.png');
@@ -179,7 +180,7 @@ const goHome = (evalJs) =>
       };
     })()`);
     record(
-      '题组进度/资料阅读的行是真 <button>（键盘能到）',
+      '学习地图/资料阅读的行是真 <button>（键盘能到）',
       tagCheck.linkCount > 0 && tagCheck.linkTags.every((t) => t === 'BUTTON'),
       JSON.stringify(tagCheck.linkTags),
     );
@@ -221,7 +222,7 @@ const goHome = (evalJs) =>
     );
     await shot('02-reader-at-page.png');
 
-    /* ---------- 3. 题组进度行 → 学习地图，且那一份被高亮 ---------- */
+    /* ---------- 3. 学习地图行 → 打开那一份资料的地图 ---------- */
     await goHome(evalJs);
     await sleep(1000);
     const mapClick = await evalJs(`(async () => {
@@ -232,29 +233,18 @@ const goHome = (evalJs) =>
       const title = btn.querySelector('.dash-source__title')?.innerText ?? '';
       btn.click();
       await sleep(2600);
-      const focused = document.querySelector('.map-src--focus');
-      const inView = (() => {
-        if (!focused) return null;
-        const r = focused.getBoundingClientRect();
-        return r.top >= 0 && r.bottom <= (window.innerHeight || 0);
-      })();
+      const crumb = document.querySelector('.map-tree-page__crumb');
       return {
-        ok: !!document.querySelector('.map-tree'),
+        ok: !!document.querySelector('.map-tree-page'),
         title,
-        focusedTitle: focused ? (focused.querySelector('.map-src__title')?.innerText ?? '') : null,
-        inView,
+        crumb: crumb ? crumb.innerText.trim() : null,
       };
     })()`);
-    record('点「题组进度」的一行 → 进学习地图', mapClick.ok === true, JSON.stringify(mapClick).slice(0, 200));
+    record('点「学习地图」的一行 → 进那张地图的二级页', mapClick.ok === true, JSON.stringify(mapClick).slice(0, 200));
     record(
-      '★ 学习地图里落到那一份资料上（高亮）',
-      !!mapClick.focusedTitle && mapClick.title.length > 0 && mapClick.focusedTitle.indexOf(mapClick.title.slice(0, 8)) !== -1,
-      `点的「${mapClick.title}」→ 高亮的「${mapClick.focusedTitle}」`,
-    );
-    record(
-      '★ 那一份在视口里（真的滚过去了，不是停在页顶）',
-      mapClick.inView === true,
-      `inView=${mapClick.inView}`,
+      '★ 落到的就是点的那个资料的地图（面包屑 = 资料标题）',
+      !!mapClick.crumb && mapClick.title.length > 0 && mapClick.crumb.indexOf(mapClick.title.slice(0, 8)) !== -1,
+      `点的「${mapClick.title}」→ 面包屑「${mapClick.crumb}」`,
     );
     await shot('03-map-focused.png');
 

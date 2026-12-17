@@ -1,7 +1,7 @@
 /*
  * 学习库首页（2026-11-07 重写）新增的区块样式。
  *
- * 页面结构：今天的安排 / 题组进度 / 资料阅读 / 最近在练的题。
+ * 页面结构：今天的安排 / 学习地图 / 资料阅读 / 最近在练的题。
  * 前三块都加 `dash-` 前缀 —— 项目踩过「v1 的 practice.css 有无层级的 .wb-item
  * 把 v2 新组件压成竖条」那次，所以新组件的类名一律避开 v1 的短名。
  *
@@ -62,7 +62,7 @@
     line-height: var(--lh-body);
   }
 
-  /* ---------- 题组进度 / 资料阅读（共用同一套行样式） ---------- */
+  /* ---------- 学习地图 / 资料阅读（共用同一套行样式） ---------- */
   .dash-sources {
     display: flex;
     flex-direction: column;
@@ -125,21 +125,6 @@
     font-size: var(--fs-xs, 11px);
     color: var(--text-faint);
     font-variant-numeric: tabular-nums;
-  }
-
-  /* 最该补的一章 —— 一句话结论，用左侧竖线强调 */
-  .dash-weak {
-    margin-top: var(--space-4);
-    padding-left: var(--space-3);
-    border-left: 2px solid var(--warn);
-    font-size: var(--fs-sm);
-    color: var(--text-dim);
-    line-height: var(--lh-body);
-  }
-
-  .dash-weak strong {
-    color: var(--text);
-    font-weight: 600;
   }
 
   /* ---------- 最近在练的题 ---------- */
