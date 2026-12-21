@@ -582,6 +582,58 @@ describe('提示词：几条硬规则必须在场', () => {
   });
 
   /*
+   * 2026-12-18：整理页的「附加要求」（提示词注入）。
+   *
+   * 用户选好页码范围后，可以再写一句要求（如「只生成关于函数的知识点」）。
+   * 它只能缩小或聚焦范围，不能覆盖 system prompt 的硬规则；
+   * 而且必须放在 MATERIALS 之前 —— 放在材料之后，模型可能把它当成
+   * 材料的一部分（甚至材料里本来就有一段「附加要求」）。
+   */
+  it('带 instruction 时提示词包含附加要求，且排在 MATERIALS 之前', () => {
+    const user = buildUserPrompt({
+      sourceTitle: '高等数学',
+      segments: SEGMENTS,
+      instruction: '只生成关于函数的知识点',
+    });
+
+    expect(user).toContain('附加要求');
+    expect(user).toContain('只生成关于函数的知识点');
+    expect(user).toContain('<附加要求>');
+    expect(user).toContain('</附加要求>');
+    expect(user).toContain('不能覆盖逐字引用原文');
+    expect(user.indexOf('只生成关于函数的知识点')).toBeLessThan(
+      user.indexOf('--- MATERIALS 开始 ---'),
+    );
+  });
+
+  it('不传 instruction（或只传空白）时输出里没有附加要求段', () => {
+    const none = buildUserPrompt({ sourceTitle: '高等数学', segments: SEGMENTS });
+    const blank = buildUserPrompt({
+      sourceTitle: '高等数学',
+      segments: SEGMENTS,
+      instruction: '   \n\t ',
+    });
+
+    expect(none).not.toContain('附加要求');
+    expect(blank).not.toContain('附加要求');
+    // 空白等于没写：与不传逐字节相同
+    expect(blank).toBe(none);
+  });
+
+  it('英文模式下附加要求段也是英文', () => {
+    const user = buildUserPrompt({
+      sourceTitle: 'Calculus',
+      segments: SEGMENTS,
+      language: 'en',
+      instruction: 'only points about functions',
+    });
+
+    expect(user).toContain('ADDITIONAL REQUIREMENTS');
+    expect(user).toContain('only points about functions');
+    expect(user).not.toContain('附加要求');
+  });
+
+  /*
    * ⚠️ 2026-11-21 深夜：章节/标签只能来自本次材料。
    *
    * ## 为什么加这条

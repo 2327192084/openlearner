@@ -1,18 +1,26 @@
 /**
- * 知识骨架：把知识点按「资料 → 章节 → 认知层级」摆成一张结构表。
+ * 知识骨架：把知识点按「资料 → 四个大类（认知层级）」摆成一张结构表。
  *
  * ## 它和「知识库」有什么区别（别做成同一件东西）
  *
  * - **知识库**：按文件归类，重点是「读」—— 一条条看知识点、点回原文。
- * - **知识骨架**：按**结构**看 —— 这门课有几章、每章多少条、
- *   认知层级分布如何、哪些概念反复出现（tags）。
+ * - **知识骨架**：按**结构**看 —— 这份资料的知识点在各认知层级怎么分布、
+ *   哪一层还薄、哪些章节还没出题。
  *
  * 前者回答「这份资料讲了什么」，后者回答「这门课的整体脉络长什么样，
- * 我哪一层还薄」。两者的数据源相同，但用途和呈现完全不同。
+ * 我哪一层还薄」。
+ *
+ * ## 2026-12-18：主分类只保留四个大类，章节降级为资料下的「章节归类」
+ *
+ * 用户要求「只按四个大类进行分类，多余的章节绑定信息放在资料下，
+ * 点开要展开已有的知识点」。所以：
+ *  - 顶部的筛选只留四个层级 chips（标签不再作为筛选维度）；
+ *  - 每份资料展开后先按四个大类分组，点开看具体条目；
+ *  - 整理时绑定的章节收在资料下的「章节归类」里，点开同样看条目。
  *
  * ## 数据全部来自 knowledgePoints，不新增存储
  *
- * `chapter` / `cognitiveLevel` / `tags` 都是整理时就写好的字段。
+ * `chapter` / `cognitiveLevel` 都是整理时就写好的字段。
  * 这一页只做聚合与展示 —— 只读，不动任何数据。
  */
 
@@ -21,7 +29,10 @@ import type { KnowledgePoint, Question, Source } from '@/core/model.ts';
 import type { KnowledgeService } from '@/core/knowledge/service.ts';
 import type { SourceService } from '@/core/sources.ts';
 import type { DeckService } from '@/core/questions/service.ts';
-import { COGNITIVE_LEVEL_META } from '@/core/cognitive-levels.ts';
+import {
+  COGNITIVE_LEVEL_LABEL,
+  COGNITIVE_LEVEL_META,
+} from '@/core/cognitive-levels.ts';
 import {
   coverageOf,
   describeGap,
@@ -29,6 +40,17 @@ import {
   toCoverSegments,
   type Coverage,
 } from '@/v2/core/coverage.ts';
+import { MathText } from './MathText.tsx';
+import {
+  LEVEL_KEYS,
+  UNCHAPTERED,
+  chapterGroupsOf,
+  groupPointsByLevel,
+  naturalCompare,
+  type Level,
+} from './skeleton-groups.ts';
+
+export { UNCHAPTERED, naturalCompare } from './skeleton-groups.ts';
 
 export interface SkeletonPageProps {
   knowledge: KnowledgeService;
@@ -50,8 +72,6 @@ export interface SkeletonPageProps {
  * 三处漂着会让同一个类型在两页叫不同名字。现在只有一处定义。
  */
 const LEVELS = COGNITIVE_LEVEL_META;
-
-type Level = (typeof LEVELS)[number]['key'];
 
 /** 一个章节的聚合 */
 interface ChapterGroup {
@@ -80,16 +100,44 @@ type Load =
   | {
       kind: 'ready';
       groups: SourceGroup[];
-      topTags: { tag: string; count: number }[];
       /**
        * 资料 id → 原始知识点（2026-11-10 加）。
        *
-       * `SourceGroup.chapters` 只存计数（省内存），没法在页面层按标签
-       * 重新过滤。所以把原表一并放在状态里 —— 59 条知识点留一份引用
-       * 不构成负担，换来「筛选时数字能跟着重算」。
+       * `SourceGroup.chapters` 只存计数（省内存），没法在页面层按层级
+       * 重新过滤、也没法列出具体条目。所以把原表一并放在状态里 ——
+       * 几十条知识点留一份引用不构成负担，换来「筛选时数字能跟着重算」。
        */
       rawBySource: Map<string, KnowledgePoint[]>;
     };
+
+/** 一条知识点的元信息：大类 · 章节 · 未定位 */
+function PointMeta({ p }: { p: KnowledgePoint }) {
+  const chapter = p.chapter?.trim() || UNCHAPTERED;
+  return (
+    <span className="sk-point__meta">
+      {COGNITIVE_LEVEL_LABEL[p.cognitiveLevel]} · {chapter}
+      {p.anchorStatus === 'unlocated' ? (
+        <span className="sk-warn"> · 未定位</span>
+      ) : null}
+    </span>
+  );
+}
+
+/** 一组可展开的知识点条目（大类分组与章节归类共用） */
+function PointList({ points }: { points: KnowledgePoint[] }) {
+  return (
+    <ul className="sk-points">
+      {points.map((p) => (
+        <li key={p.id} className="sk-point">
+          <span className="sk-point__statement">
+            <MathText text={p.statement} />
+          </span>
+          <PointMeta p={p} />
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function SkeletonPage({
   knowledge,
@@ -138,7 +186,6 @@ export function SkeletonPage({
       );
 
       const groups: SourceGroup[] = [];
-      const tagCount = new Map<string, number>();
 
       for (const { source, points, segments } of perSource) {
         if (points.length === 0) continue;
@@ -173,10 +220,6 @@ export function SkeletonPage({
           g.byLevel[p.cognitiveLevel] += 1;
           if (p.anchorStatus === 'unlocated') g.unlocated += 1;
           chapterMap.set(key, g);
-
-          for (const t of p.tags) {
-            tagCount.set(t, (tagCount.get(t) ?? 0) + 1);
-          }
         }
 
         /*
@@ -204,16 +247,12 @@ export function SkeletonPage({
       }
 
       groups.sort((a, b) => b.total - a.total);
-      const topTags = [...tagCount.entries()]
-        .map(([tag, count]) => ({ tag, count }))
-        .sort((a, b) => b.count - a.count)
-        .slice(0, 20);
 
-      /* 顺手把原表带上，供页面层按筛选重新聚合 */
+      /* 顺手把原表带上，供页面层按层级筛选重新聚合、列出条目 */
       const rawBySource = new Map<string, KnowledgePoint[]>();
       for (const { source, points } of perSource) rawBySource.set(source.id, points);
 
-      setState({ kind: 'ready', groups, topTags, rawBySource });
+      setState({ kind: 'ready', groups, rawBySource });
     } catch (err) {
       setState({
         kind: 'error',
@@ -227,93 +266,73 @@ export function SkeletonPage({
   }, [load]);
 
   const groups = state.kind === 'ready' ? state.groups : [];
-  const topTags = state.kind === 'ready' ? state.topTags : [];
 
   /**
-   * 当前选中的筛选：按标签 / 按层级（2026-11-10）。
+   * 当前选中的层级筛选（2026-11-10；2026-12-18 去掉标签筛选）。
    *
-   * ## 为什么需要这两个筛选
-   *
-   * 实测 86 条知识点里 85 条没有 chapter —— 章节名是解析时从标题行
-   * 猜出来的，经常猜不到。所以「按章节摊开」实际表现为全堆在「未归章」。
-   *
-   * 而 tags 不依赖解析结果（是整理时让模型按小节标题写的，也可以手改），
-   * 所以它才是**可靠的那个组织维度**。这一层筛选就是在纠正
-   * 「骨架只能按章节看」这个不成立的前提。
-   *
-   * 空集 = 不筛选。用集合而不是单选：用户可能想同时看两个小节。
+   * 空集 = 不筛选。用集合而不是单选：用户可能想同时看两层。
    */
-  const [pickedTags, setPickedTags] = useState<Set<string>>(new Set());
   const [pickedLevels, setPickedLevels] = useState<Set<Level>>(new Set());
+
+  /**
+   * 展开的知识点分组（默认全折叠，点开才列条目）。
+   *
+   * key 约定：
+   *  - 大类分组：`${sourceId}::lv:${level}`
+   *  - 章节归类：`${sourceId}::ch:${chapter}`
+   * 用集合是因为资料很多，没必要为每个可展开项各存一个布尔。
+   */
+  const [openGroups, setOpenGroups] = useState<Set<string>>(new Set());
 
   const rawBySource = state.kind === 'ready' ? state.rawBySource : new Map<string, KnowledgePoint[]>();
 
   /**
-   * 原始知识点（按资料分组），筛选时用它重新聚合。
+   * 按当前层级筛选过滤后的分组 + 每份资料保留下来的知识点。
    *
-   * 为什么不直接用 `groups`：`ChapterGroup` 只存了计数
-   * （count / byLevel / unlocated），没有存知识点本身 ——
-   * 那是为了省内存，但也就没法在页面层按标签重新过滤。
+   * 大类分组的条目、章节归类的条目都从 `keptBySource` 取 —— 它们必须和
+   * 顶部计数是同一批，否则用户会看到「应用 5 条」而点开只有 3 条。
    */
-  const rawPoints = rawBySource;
-
-  /** 按当前筛选过滤后的分组（章节计数也要跟着变，否则数字对不上） */
-  const filteredGroups = useMemo(() => {
-    if (pickedTags.size === 0 && pickedLevels.size === 0) return groups;
-
+  const filtered = useMemo(() => {
     const out: SourceGroup[] = [];
+    const keptBySource = new Map<string, KnowledgePoint[]>();
     for (const g of groups) {
-      const pts = rawPoints.get(g.sourceId) ?? [];
-      const kept = pts.filter((p) => {
-        if (pickedLevels.size > 0 && !pickedLevels.has(p.cognitiveLevel)) return false;
-        if (pickedTags.size > 0) {
-          const tags = p.tags ?? [];
-          if (!tags.some((t) => pickedTags.has(t))) return false;
-        }
-        return true;
-      });
+      const pts = rawBySource.get(g.sourceId) ?? [];
+      const kept = pickedLevels.size === 0
+        ? pts
+        : pts.filter((p) => pickedLevels.has(p.cognitiveLevel));
       if (kept.length === 0) continue;
 
       /* 用保留下来的知识点重新分章，保证「章节 · N 条」与筛选结果一致 */
-      const chapters: ChapterGroup[] = [];
-      let total = 0;
       const byLevel = emptyLevels();
       let unlocated = 0;
-      const byChapter = new Map<string, KnowledgePoint[]>();
+      const chapterMap = new Map<string, ChapterGroup>();
       for (const p of kept) {
+        byLevel[p.cognitiveLevel] += 1;
+        if (p.anchorStatus === 'unlocated') unlocated += 1;
         const key = p.chapter?.trim() || UNCHAPTERED;
-        const arr = byChapter.get(key) ?? [];
-        arr.push(p);
-        byChapter.set(key, arr);
+        const c = chapterMap.get(key) ?? {
+          chapter: key,
+          count: 0,
+          byLevel: emptyLevels(),
+          unlocated: 0,
+        };
+        c.count += 1;
+        c.byLevel[p.cognitiveLevel] += 1;
+        if (p.anchorStatus === 'unlocated') c.unlocated += 1;
+        chapterMap.set(key, c);
       }
-      for (const [chapter, list] of byChapter) {
-        const cLevel = emptyLevels();
-        let cUn = 0;
-        for (const p of list) {
-          cLevel[p.cognitiveLevel] += 1;
-          byLevel[p.cognitiveLevel] += 1;
-          if (p.anchorStatus === 'unlocated') {
-            cUn += 1;
-            unlocated += 1;
-          }
-        }
-        total += list.length;
-        chapters.push({ chapter, count: list.length, byLevel: cLevel, unlocated: cUn });
-      }
+      const chapters = [...chapterMap.values()].sort((a, b) =>
+        naturalCompare(a.chapter, b.chapter),
+      );
 
-      out.push({ ...g, chapters, total, byLevel, unlocated });
+      out.push({ ...g, chapters, total: kept.length, byLevel, unlocated });
+      keptBySource.set(g.sourceId, kept);
     }
-    return out;
-  }, [groups, rawPoints, pickedTags, pickedLevels]);
+    return { groups: out, keptBySource };
+  }, [groups, rawBySource, pickedLevels]);
 
-  const toggleTag = useCallback((t: string) => {
-    setPickedTags((prev) => {
-      const next = new Set(prev);
-      if (next.has(t)) next.delete(t);
-      else next.add(t);
-      return next;
-    });
-  }, []);
+  const filteredGroups = filtered.groups;
+  const keptBySource = filtered.keptBySource;
 
   const toggleLevel = useCallback((lv: Level) => {
     setPickedLevels((prev) => {
@@ -324,7 +343,16 @@ export function SkeletonPage({
     });
   }, []);
 
-  const hasFilter = pickedTags.size > 0 || pickedLevels.size > 0;
+  const toggleGroup = useCallback((key: string) => {
+    setOpenGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  const hasFilter = pickedLevels.size > 0;
 
   /** 全库层级汇总 */
   const totals = useMemo(() => {
@@ -346,7 +374,7 @@ export function SkeletonPage({
    * 实测发现：整理出来的 86 条知识点里 85 条没有 chapter ——
    * 因为整理提示词没有强制模型输出章节，它大多就不给了。
    *
-   * 问题是：这会让「骨架」几乎全堆在「未归章」里，看起来像功能坏了。
+   * 问题是：这会让「章节归类」几乎全堆在「未归章」里，看起来像功能坏了。
    * 与其让用户猜，不如如实说明原因，并给出可操作的下一步。
    * 阈值取 60%：过半缺失才值得提示，否则提示会变成噪音。
    */
@@ -376,7 +404,7 @@ export function SkeletonPage({
         <div className="sk-empty">
           <p>还没有整理出知识点，所以还看不到骨架。</p>
           <p className="sk-hint">
-            骨架是按知识点的「章节」和「认知层级」聚合出来的 —— 数据来自整理这一步。
+            骨架是按知识点的「认知层级」四大类聚合出来的 —— 数据来自整理这一步。
           </p>
           <button type="button" className="btn-ghost" onClick={() => onOpenOrganize(null)}>
             去整理知识点
@@ -391,8 +419,8 @@ export function SkeletonPage({
       <header className="sk-head">
         <h1 className="sk-title">知识骨架</h1>
         <p className="sk-lead">
-          按「资料 → 章节」摊开全部知识点，并标出每一章在各认知层级上的分布。
-          用来判断这门课的整体脉络，以及哪一层还薄。
+          按「资料 → 四个大类（记忆/理解/应用/分析）」摊开全部知识点，并标出各层分布；
+          章节绑定信息收在资料下的「章节归类」里，点开都能看具体条目。
         </p>
       </header>
 
@@ -433,10 +461,10 @@ export function SkeletonPage({
           <p className="sk-notice__title">章节信息大多缺失</p>
           <p className="sk-notice__body">
             现有 {totals.total} 条知识点里，有 {totals.unchaptered} 条没有记下所属章节，
-            所以下面几乎都归在「未归章」里。这不是骨架功能的问题 ——
+            所以「章节归类」里几乎都落在「未归章」里。这不是骨架功能的问题 ——
             是整理那一步没有产出章节信息。
             <br />
-            想让骨架按章排布，需要重新整理（整理提示词会带上章节要求）。
+            想让章节归类准确起来，需要重新整理（整理提示词会带上章节要求）。
             重新整理会覆盖这份资料的现有知识点，所以是否重跑由你决定。
           </p>
           <button type="button" className="btn-ghost btn-ghost--sm" onClick={() => onOpenOrganize(null)}>
@@ -445,76 +473,49 @@ export function SkeletonPage({
         </div>
       ) : null}
 
-      {/* ---- 高频标签 ---- */}
+      {/* ---- 按大类筛选（四个层级 chips） ---- */}
       {/*
-        分类筛选（2026-11-10）。
-        标签从「不可点的标签云」改成可点筛选 —— 它现在真的能用来缩小范围，
-        而不只是展示。层级筛选与标签是**与**关系（同时满足）。
+        2026-11-10 加的层级筛选；2026-12-18 起只保留四个大类，
+        标签不再作为筛选维度（用户要求「只按四个大类进行分类」）。
       */}
-      {topTags.length > 0 || hasFilter ? (
-        <section className="sk-tags">
-          <h2 className="sk-subtitle">
-            按分类筛选
-            {hasFilter ? (
-              <button
-                type="button"
-                className="sk-clear"
-                onClick={() => {
-                  setPickedTags(new Set());
-                  setPickedLevels(new Set());
-                }}
-              >
-                清空筛选
-              </button>
-            ) : null}
-          </h2>
+      <section className="sk-tags">
+        <h2 className="sk-subtitle">
+          按大类筛选
+          {hasFilter ? (
+            <button
+              type="button"
+              className="sk-clear"
+              onClick={() => setPickedLevels(new Set())}
+            >
+              清空筛选
+            </button>
+          ) : null}
+        </h2>
+        <div className="sk-tag-list">
+          {LEVELS.map((lv) => (
+            <button
+              key={lv.key}
+              type="button"
+              className={`sk-tag sk-tag--btn${pickedLevels.has(lv.key) ? ' sk-tag--on' : ''}`}
+              aria-pressed={pickedLevels.has(lv.key)}
+              onClick={() => toggleLevel(lv.key)}
+              title={lv.hint}
+            >
+              {lv.label}
+              <span className="sk-tag__n">{totals.byLevel[lv.key]}</span>
+            </button>
+          ))}
+        </div>
+      </section>
 
-          {/* 层级 */}
-          <div className="sk-tag-list">
-            {LEVELS.map((lv) => (
-              <button
-                key={lv.key}
-                type="button"
-                className={`sk-tag sk-tag--btn${pickedLevels.has(lv.key) ? ' sk-tag--on' : ''}`}
-                aria-pressed={pickedLevels.has(lv.key)}
-                onClick={() => toggleLevel(lv.key)}
-                title={lv.hint}
-              >
-                {lv.label}
-                <span className="sk-tag__n">{totals.byLevel[lv.key]}</span>
-              </button>
-            ))}
-          </div>
-
-          {/* 标签（小节名） */}
-          {topTags.length > 0 ? (
-            <div className="sk-tag-list sk-tag-list--wrap">
-              {topTags.map((t) => (
-                <button
-                  key={t.tag}
-                  type="button"
-                  className={`sk-tag sk-tag--btn${pickedTags.has(t.tag) ? ' sk-tag--on' : ''}`}
-                  aria-pressed={pickedTags.has(t.tag)}
-                  onClick={() => toggleTag(t.tag)}
-                >
-                  {t.tag}
-                  <span className="sk-tag__n">{t.count}</span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <p className="sk-hint">
-              还没有分类标签。重新整理知识点、或到「知识库」里给每条点「改」填上小节名，这里就能按分类筛了。
-            </p>
-          )}
-        </section>
-      ) : null}
-
-      {/* ---- 按资料 → 章节 ---- */}
+      {/* ---- 按资料 → 四个大类 ---- */}
       <section className="sk-tree">
-        <h2 className="sk-subtitle">按资料与章节</h2>
+        <h2 className="sk-subtitle">按资料与大类</h2>
         {filteredGroups.map((g) => {
           const isOpen = !collapsed[g.sourceId];
+          const kept = keptBySource.get(g.sourceId) ?? [];
+          const byLevel = groupPointsByLevel(kept);
+          const chapterGroups = chapterGroupsOf(kept);
           return (
             <div key={g.sourceId} className="sk-source">
               <button
@@ -551,35 +552,76 @@ export function SkeletonPage({
               {isOpen && g.coverage ? <CoverageNote coverage={g.coverage} /> : null}
 
               {isOpen ? (
-                <ul className="sk-chapters">
-                  {g.chapters.map((c) => (
-                    <li key={c.chapter} className="sk-chapter">
-                      <div className="sk-chapter__head">
-                        <span className="sk-chapter__name">{c.chapter}</span>
-                        <span className="sk-chapter__n">{c.count} 条</span>
-                        {c.unlocated > 0 ? (
-                          <span className="sk-warn">{c.unlocated} 未定位</span>
-                        ) : null}
-                      </div>
-                      {/* 每章的层级小条：四个格子，有数量就填色 */}
-                      <div className="sk-chapter__levels" aria-label="认知层级分布">
-                        {LEVELS.map((lv) => {
-                          const n = c.byLevel[lv.key];
-                          return (
+                <>
+                  {/* ---- 四个大类（主分类） ---- */}
+                  <div className="sk-groups">
+                    {LEVELS.map((lv) => {
+                      const key = `${g.sourceId}::lv:${lv.key}`;
+                      const open = openGroups.has(key);
+                      const list = byLevel[lv.key];
+                      return (
+                        <div key={lv.key} className="sk-group">
+                          <button
+                            type="button"
+                            className="sk-group__head"
+                            aria-expanded={open}
+                            onClick={() => toggleGroup(key)}
+                            title={lv.hint}
+                          >
                             <span
-                              key={lv.key}
-                              className={`sk-chip sk-chip--${lv.key}${n > 0 ? ' sk-chip--on' : ''}`}
-                              title={`${lv.label}：${n} 条`}
+                              className={`sk-caret${open ? ' sk-caret--open' : ''}`}
+                              aria-hidden="true"
                             >
-                              {lv.label.slice(0, 1)}
-                              <span className="sk-chip__n">{n}</span>
+                              ▸
                             </span>
-                          );
-                        })}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                            <span className="sk-group__name">{lv.label}</span>
+                            <span className="sk-group__n">{list.length} 条</span>
+                            <span className="sk-group__hint">{lv.hint}</span>
+                          </button>
+                          {open ? <PointList points={list} /> : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* ---- 章节归类（次级） ---- */}
+                  <div className="sk-chapter-bind">
+                    <p className="sk-chapter-bind__title">章节归类</p>
+                    <p className="sk-hint">整理时绑定的章节，点开看这一章的知识点</p>
+                    <ul className="sk-chapters">
+                      {chapterGroups.map((c) => {
+                        const key = `${g.sourceId}::ch:${c.chapter}`;
+                        const open = openGroups.has(key);
+                        const unlocated = c.points.filter(
+                          (p) => p.anchorStatus === 'unlocated',
+                        ).length;
+                        return (
+                          <li key={c.chapter} className="sk-chapter">
+                            <button
+                              type="button"
+                              className="sk-chapter__toggle"
+                              aria-expanded={open}
+                              onClick={() => toggleGroup(key)}
+                            >
+                              <span
+                                className={`sk-caret${open ? ' sk-caret--open' : ''}`}
+                                aria-hidden="true"
+                              >
+                                ▸
+                              </span>
+                              <span className="sk-chapter__name">{c.chapter}</span>
+                              <span className="sk-chapter__n">{c.points.length} 条</span>
+                              {unlocated > 0 ? (
+                                <span className="sk-warn">{unlocated} 未定位</span>
+                              ) : null}
+                            </button>
+                            {open ? <PointList points={c.points} /> : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                </>
               ) : null}
             </div>
           );
@@ -632,55 +674,5 @@ function emptyLevels(): Record<Level, number> {
   return { remember: 0, understand: 0, apply: 0, analyze: 0 };
 }
 
-/**
- * 「未归章」这一组的固定名字。
- *
- * 单独拎出来是因为它的排序位置有特殊要求：**永远排最后**。
- * 它不是一个真正的章节，而是一堆「整理时没给出章节」的知识点，
- * 混在正文章节中间会让用户以为原书真有这么一章。
- */
-export const UNCHAPTERED = '未归章';
-
-/**
- * 自然序比较：「第2章」要排在「第10章」前面。
- *
- * 直接字典序会得到 第10章 < 第2章 —— 用户按章节对照原书时会完全错位。
- * 这里把字符串里的数字段单独比大小。
- *
- * 另外两条特例（都是截图/测试暴露出来的）：
- *  1. 「未归章」永远排最后，不参与常规比较；
- *  2. 纯文字章节之间用**本地化**比较（localeCompare），
- *     而不是码位比较 —— 中文按码位排出来的顺序对用户没有意义
- *     （例如「附录」与「正文」：码位上「正」在前，但那不是人期望的章序）。
- */
-function naturalCompare(a: string, b: string): number {
-  /* 「未归章」沉底 */
-  const aUn = a === UNCHAPTERED;
-  const bUn = b === UNCHAPTERED;
-  if (aUn && bUn) return 0;
-  if (aUn) return 1;
-  if (bUn) return -1;
-
-  const re = /(\d+)|(\D+)/g;
-  const pa = a.match(re) ?? [];
-  const pb = b.match(re) ?? [];
-  for (let i = 0; i < Math.min(pa.length, pb.length); i++) {
-    const x = pa[i]!;
-    const y = pb[i]!;
-    const nx = Number(x);
-    const ny = Number(y);
-    if (Number.isFinite(nx) && Number.isFinite(ny)) {
-      if (nx !== ny) return nx - ny;
-    } else if (x !== y) {
-      /*
-       * 纯文字段用 localeCompare（中文环境按拼音/笔画），
-       * 不用码位比较 —— 后者对中文没有语义，排出来的顺序看着是随机的。
-       */
-      return x.localeCompare(y, 'zh-CN');
-    }
-  }
-  return pa.length - pb.length;
-}
-
-/** 供测试复用 */
-export { naturalCompare };
+/** 供测试 / 其它页面复用四个大类的固定顺序 */
+export { LEVEL_KEYS };

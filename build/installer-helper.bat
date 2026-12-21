@@ -36,7 +36,7 @@ if defined SETUP goto :copy
 echo.
 echo  旁边没有找到安装包，正在从 GitHub 下载（需要联网）...
 echo.
-curl -L --fail --retry 2 -o "%WORK%\OpenLeaner-Setup.exe" "https://github.com/2327192084/openlearner/releases/download/v0.42.4/OpenLeaner-0.42.4-setup.exe"
+curl -L --fail --retry 2 -o "%WORK%\OpenLeaner-Setup.exe" "https://github.com/2327192084/openlearner/releases/download/v0.42.6/OpenLeaner-0.42.6-setup.exe"
 if errorlevel 1 (
   echo.
   echo  下载失败。请手动下载安装包，和本文件放在同一个文件夹里再双击。

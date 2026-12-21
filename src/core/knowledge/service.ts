@@ -78,6 +78,11 @@ export interface GenerateOptions {
   sourceId: string;
   /** 页码范围，null 表示整份 */
   pageRange?: { from: number; to: number } | null;
+  /**
+   * 用户附加要求（可选）：例如「只生成关于函数的知识点」。
+   * 只传给本次整理请求，不落库（GenerationRun 不加字段）。
+   */
+  instruction?: string;
   backend: OrganizeBackend;
   onProgress?: (p: GenerateProgress) => void;
   /** 用于中途停止 */
@@ -406,10 +411,12 @@ export class KnowledgeService {
     try {
       const input: OrganizeInputSegment[] = segments.map(toInputSegment);
 
+      const instruction = options.instruction?.trim() || undefined;
       const result = await options.backend.organize({
         sourceTitle: source.title,
         segments: input,
         signal: internal.signal,
+        ...(instruction ? { instruction } : {}),
         /**
          * 边产出边定位边落库。
          *

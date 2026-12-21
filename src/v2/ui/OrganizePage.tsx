@@ -93,6 +93,8 @@ export function OrganizePage({
 
   const [fromDraft, setFromDraft] = useState('');
   const [toDraft, setToDraft] = useState('');
+  /** 附加要求（提示词注入，可选）：留空 = 按默认规则整理所选范围的全部知识点 */
+  const [instructionDraft, setInstructionDraft] = useState('');
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const [progress, setProgress] = useState<GenerateProgress | null>(null);
   const [stopping, setStopping] = useState(false);
@@ -258,6 +260,7 @@ export function OrganizePage({
       const { run: finished } = await knowledge.generate({
         sourceId: selected,
         pageRange: parsed.range,
+        instruction: instructionDraft.trim() || undefined,
         backend,
         signal: controller.signal,
         onProgress: (next) => {
@@ -297,7 +300,7 @@ export function OrganizePage({
         setPhase((prev) => (prev.kind === 'running' ? { kind: 'idle' } : prev));
       }
     }
-  }, [running, selected, parsed.range, knowledge, backend, reloadSourceData, onChanged]);
+  }, [running, selected, parsed.range, instructionDraft, knowledge, backend, reloadSourceData, onChanged]);
 
   const stop = useCallback(() => {
     if (!controllerRef.current) return;
@@ -465,6 +468,24 @@ export function OrganizePage({
             </div>
             <p className="org-hint">
               两个框都留空就是整理整份资料。只整理其中几页时，起始页和结束页都要填。
+            </p>
+          </fieldset>
+
+          <fieldset className="org-field">
+            <legend className="org-legend">{hasConvertPanel ? '05' : '04'} / 附加要求（可选）</legend>
+            <textarea
+              className="org-textarea"
+              rows={2}
+              maxLength={500}
+              value={instructionDraft}
+              onChange={(e) => setInstructionDraft(e.target.value)}
+              placeholder="例如：只生成关于「函数」的知识点；重点整理定义与定理，不要例题。"
+              disabled={running}
+              aria-label="附加要求"
+            />
+            <p className="org-hint">
+              留空 = 按默认规则整理所选范围的全部知识点。写了附加要求，模型会在所选页码范围内只整理相关内容；
+              逐字引用原文、出处等规则不变，附加要求不能覆盖它们。
             </p>
           </fieldset>
 

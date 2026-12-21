@@ -206,7 +206,8 @@ const KP = {
     rec('③ 旧文案「对着章节清单自检」已消失', !guideText.includes('对着章节清单自检'));
     rec(
       '③ 新文案在位（摊开全部知识点 / 哪些章节还没出题）',
-      guideText.includes('按资料与章节摊开全部知识点') && guideText.includes('哪些章节还没出题'),
+      guideText.includes('按资料 → 四个大类（记忆/理解/应用/分析）摊开全部知识点') &&
+        guideText.includes('哪些章节还没出题'),
     );
     await shot('03-guide.png');
 

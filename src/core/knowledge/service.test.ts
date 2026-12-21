@@ -7,6 +7,7 @@ import { SourceService } from '../sources.ts';
 import { MemoryStorage } from '../storage/memory-storage.ts';
 import type {
   KnowledgeDraft,
+  OrganizeBackend,
   OrganizeInputSegment,
   OrganizeRequest,
 } from './backend-types.ts';
@@ -559,6 +560,63 @@ describe('页码范围', () => {
       signal: new AbortController().signal,
     });
     expect(outcome.points.length).toBeGreaterThan(0);
+  });
+});
+
+describe('附加要求（instruction）透传给后端', () => {
+  /** 捕获 organize 请求的假后端 */
+  function capturingBackend(): { backend: OrganizeBackend; seen: OrganizeRequest[] } {
+    const seen: OrganizeRequest[] = [];
+    const inner = fastBackend();
+    const backend: OrganizeBackend = {
+      id: 'capture',
+      label: 'capture',
+      isMock: true,
+      estimateTokens: () => 100,
+      organize: async (request: OrganizeRequest) => {
+        seen.push(request);
+        return inner.organize(request);
+      },
+    };
+    return { backend, seen };
+  }
+
+  it('填写的要求 trim 后原样传给后端', async () => {
+    const { backend, seen } = capturingBackend();
+    await knowledge.generate({
+      sourceId: source.id,
+      instruction: ' 只生成关于函数的知识点 ',
+      backend,
+      signal: new AbortController().signal,
+    });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.instruction).toBe('只生成关于函数的知识点');
+  });
+
+  it('空白要求不传（undefined）', async () => {
+    const { backend, seen } = capturingBackend();
+    await knowledge.generate({
+      sourceId: source.id,
+      instruction: '   ',
+      backend,
+      signal: new AbortController().signal,
+    });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.instruction).toBeUndefined();
+  });
+
+  it('不传要求时请求里没有 instruction 字段', async () => {
+    const { backend, seen } = capturingBackend();
+    await knowledge.generate({
+      sourceId: source.id,
+      backend,
+      signal: new AbortController().signal,
+    });
+
+    expect(seen).toHaveLength(1);
+    expect('instruction' in seen[0]!).toBe(false);
   });
 });
 

@@ -2,8 +2,11 @@
  * 「知识骨架」页样式。
  *
  * 取向：这是一张**结构图**，不是阅读页。
- * 所以层级分布用条形、章节用紧凑的行、标签用 chip ——
+ * 所以层级分布用条形、章节用紧凑的行、大类用可展开的分组 ——
  * 让人一眼看出「哪一层薄、哪一章多」。
+ *
+ * 2026-12-18：主分类改为四个大类（认知层级），章节绑定信息
+ * 收在资料下的「章节归类」里。新增 .sk-group / .sk-points 等规则。
  */
 
 @layer study.features {
@@ -265,19 +268,118 @@
     color: var(--warn);
   }
 
+  /* ---------- 四个大类（主分类） ---------- */
+  .sk-groups {
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--line);
+  }
+
+  .sk-group {
+    border-top: 1px solid var(--line);
+  }
+
+  .sk-group:first-child {
+    border-top: none;
+  }
+
+  .sk-group__head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    width: 100%;
+    padding: var(--space-2) var(--space-4);
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: var(--fs-sm);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .sk-group__head:hover {
+    background: var(--bg-hover);
+  }
+
+  .sk-group__name {
+    font-weight: 550;
+  }
+
+  .sk-group__n {
+    flex: none;
+    font-size: var(--fs-xs);
+    color: var(--text-faint);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .sk-group__hint {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fs-xs);
+    color: var(--text-faint);
+    text-align: right;
+  }
+
+  /* ---------- 知识点条目 ---------- */
+  .sk-points {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 var(--space-2) var(--space-5);
+  }
+
+  .sk-point {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--space-2) var(--space-4) var(--space-2) var(--space-3);
+    border-left: 2px solid var(--line);
+    margin: 0 var(--space-4) var(--space-2) var(--space-4);
+  }
+
+  .sk-point__statement {
+    display: block;
+    color: var(--text);
+    font-size: var(--fs-sm);
+    line-height: var(--lh-body);
+    overflow-wrap: anywhere;
+  }
+
+  .sk-point__meta {
+    font-size: var(--fs-xs);
+    color: var(--text-faint);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ---------- 章节归类（次级） ---------- */
+  .sk-chapter-bind {
+    border-top: 1px solid var(--line);
+    padding-top: var(--space-3);
+  }
+
+  .sk-chapter-bind__title {
+    margin: 0 var(--space-4);
+    font-size: var(--fs-xs);
+    font-weight: 550;
+    color: var(--text-dim);
+  }
+
+  .sk-chapter-bind > .sk-hint {
+    margin: 2px var(--space-4) var(--space-2);
+  }
+
   .sk-chapters {
     list-style: none;
     margin: 0;
     padding: 0;
-    border-top: 1px solid var(--line);
   }
 
   .sk-chapter {
     list-style: none;
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-2) var(--space-4);
     border-top: 1px solid var(--line);
     font-size: var(--fs-sm);
   }
@@ -286,12 +388,23 @@
     border-top: none;
   }
 
-  .sk-chapter__head {
-    flex: 1 1 auto;
-    min-width: 0;
+  /* 章节行本身是按钮（点开看这一章的知识点），排版与 .sk-source__head 同族 */
+  .sk-chapter__toggle {
     display: flex;
     align-items: baseline;
     gap: var(--space-2);
+    width: 100%;
+    padding: var(--space-2) var(--space-4);
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .sk-chapter__toggle:hover {
+    background: var(--bg-hover);
   }
 
   .sk-chapter__name {
@@ -306,47 +419,6 @@
     font-size: var(--fs-xs);
     color: var(--text-faint);
     font-variant-numeric: tabular-nums;
-  }
-
-  /* 四个层级小格 */
-  .sk-chapter__levels {
-    flex: none;
-    display: flex;
-    gap: 3px;
-  }
-
-  .sk-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    padding: 0 5px;
-    border-radius: var(--radius-xs);
-    font-size: 11px;
-    line-height: 1.7;
-    color: var(--text-faint);
-    background: color-mix(in srgb, var(--text) 5%, transparent);
-    font-variant-numeric: tabular-nums;
-  }
-
-  /* 有数量的格子才着色，0 保持灰 —— 一眼能看出哪一层是空的 */
-  .sk-chip--on.sk-chip--remember {
-    background: color-mix(in srgb, var(--text) 22%, transparent);
-    color: var(--text);
-  }
-
-  .sk-chip--on.sk-chip--understand {
-    background: color-mix(in srgb, var(--text) 32%, transparent);
-    color: var(--text);
-  }
-
-  .sk-chip--on.sk-chip--apply {
-    background: color-mix(in srgb, var(--ok) 22%, transparent);
-    color: var(--ok);
-  }
-
-  .sk-chip--on.sk-chip--analyze {
-    background: color-mix(in srgb, var(--accent) 20%, transparent);
-    color: var(--accent-text);
   }
 
   /* ===== 2026-11-08：覆盖度（出题出全了吗） ===== */
@@ -448,10 +520,6 @@
 }
 
 @layer study.features {
-  .sk-tag-list--wrap {
-    flex-wrap: wrap;
-  }
-
   .sk-hint {
     margin: var(--space-2) 0 0;
     font-size: var(--fs-xs, 12px);

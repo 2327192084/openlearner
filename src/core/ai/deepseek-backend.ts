@@ -125,6 +125,7 @@ export class ModelBackend implements OrganizeBackend {
         sourceTitle: request.sourceTitle,
         segments: batch,
         language: this.language,
+        ...(request.instruction ? { instruction: request.instruction } : {}),
       });
 
       let result;

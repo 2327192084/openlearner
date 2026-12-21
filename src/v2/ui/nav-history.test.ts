@@ -152,3 +152,65 @@ describe('「开始复习」不再等于「开始做题」', () => {
     expect(studySrc).not.toContain('今天没有到期的卡');
   });
 });
+
+describe('所有「点进去」都记来路（2026-12-21）', () => {
+  /*
+   * 用户原话：「首页这四个板块只有资料阅读点击后有返回键，其他的没有，
+   * 补上这个功能。顺带检查有没有其他页面也缺失返回键」。
+   *
+   * 根因是 App 里 50 多处跳转直接 setPage()，不压栈 → 左上角返回键不渲染。
+   * 现在统一走 goPage()/goBackTo()，代码里不该再有裸 setPage('x')。
+   */
+  const codeOnly = appSrc
+    .split('\n')
+    .filter((line) => {
+      const t = line.trim();
+      return !t.startsWith('*') && !t.startsWith('//') && !t.startsWith('/*');
+    })
+    .join('\n');
+
+  it('代码里不再有裸 setPage(\'x\')（页面跳转统一走 goPage）', () => {
+    expect(codeOnly).not.toMatch(/setPage\('[a-zA-Z]+'\)/);
+    expect(codeOnly).not.toContain('onNavigate={(id) => setPage(id)}');
+  });
+
+  it('存在 goBackTo：页面自带的返回按钮退掉栈顶那一跳', () => {
+    expect(appSrc).toContain('const goBackTo = useCallback');
+    expect(appSrc).toContain("onBack={() => goBackTo('sources')}");
+    expect(appSrc).toContain("goBackTo('flow')");
+    expect(appSrc).toContain("goBackTo('mapTree')");
+  });
+
+  it('首页四板块的跳转都走 goPage（这样顶栏返回键才渲染）', () => {
+    expect(appSrc).toContain("onOpenSources={() => goPage('sources')}");
+    expect(appSrc).toContain("onOpenMap={() => goPage('flow')}");
+    expect(appSrc).toContain("onOpenDecks={() => goPage('decks')}");
+    expect(appSrc).toContain("onOpenWrongBook={() => goPage('wrongbook')}");
+    expect(appSrc).toContain("onOpenStudy={() => goPage('study')}");
+    expect(appSrc).toContain("goPage('mapTree')");
+  });
+
+  it('navigate / startPractice 也记来路（错题、开始学习跳进做题页能返回）', () => {
+    const navBlock = appSrc.slice(
+      appSrc.indexOf('const navigate = useCallback'),
+      appSrc.indexOf('const startPractice = useCallback'),
+    );
+    expect(navBlock).toContain('goPage(id)');
+    expect(navBlock).not.toContain('setPage(id)');
+    const practiceBlock = appSrc.slice(
+      appSrc.indexOf('const startPractice = useCallback'),
+      appSrc.indexOf('const openSingleQuestion = useCallback'),
+    );
+    expect(practiceBlock).toContain("goPage('practice')");
+  });
+
+  it('非阅读器页的返回按钮带上目标页名', () => {
+    expect(appSrc).toContain('backStackTop');
+    expect(appSrc).toContain('pageById(backStackTop).label');
+  });
+
+  it('阅读器的返回按钮也带页名（首页「资料阅读」行进去 → 返回学习库）', () => {
+    expect(appSrc).toContain("today: '学习库'");
+    expect(appSrc).toContain('PAGE_LABEL_FOR_BACK[readerFrom] ?? pageById(readerFrom).label');
+  });
+});

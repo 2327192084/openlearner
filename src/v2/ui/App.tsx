@@ -132,7 +132,7 @@ import {
  * 同一个常量引用则可以稳定跳过。
  */
 const EMPTY_NOTES: readonly ExplainNote[] = [];
-import type { PageId } from './pages.ts';
+import { pageById, type PageId } from './pages.ts';
 import { SettingsPage } from './SettingsPage.tsx';
 import { OrganizePage } from './OrganizePage.tsx';
 import { ParsePage } from './ParsePage.tsx';
@@ -410,6 +410,22 @@ export function App({
     setCanGoBack(navStackRef.current.length > 0);
     if (prev === undefined) return;
     setPage(prev);
+  }, []);
+
+  /**
+   * 页面自带的「返回」按钮（2026-12-21）。
+   *
+   * 页面里写死的返回目标（如整理页「返回资料」、地图二级页「回到资料列表」）
+   * 走这里：如果来路就是那个目标，把它从栈顶退掉再过去 —— 否则返回之后
+   * 左上角会多出一个「返回」指向刚离开的那一页，点一下又跳回来。
+   */
+  const goBackTo = useCallback((target: PageId) => {
+    const stack = navStackRef.current;
+    if (stack[stack.length - 1] === target) {
+      stack.pop();
+      setCanGoBack(stack.length > 0);
+    }
+    setPage(target);
   }, []);
 
   /**
@@ -1350,8 +1366,8 @@ export function App({
       /* 读不到也照样进页面：知识库自己还会读一次并显示错误 */
     }
     setPickingFor('flashcards');
-    setPage('knowledge');
-  }, [knowledgeService]);
+    goPage('knowledge');
+  }, [knowledgeService, goPage]);
 
   /**
    * 从「提问式复习」两级入口走「挑知识点提问」（2026-11-19 晚）。
@@ -1367,8 +1383,8 @@ export function App({
       /* 读不到也照样进页面：知识库自己还会读一次并显示错误 */
     }
     setPickingFor('oral');
-    setPage('knowledge');
-  }, [knowledgeService]);
+    goPage('knowledge');
+  }, [knowledgeService, goPage]);
 
   /** 读闪卡与候选知识点。建卡/删卡后都要重读 */
   const reloadFlashcards = useCallback(async () => {
@@ -2255,7 +2271,7 @@ interface PlanDraft {
           source: { kind: 'text', sourceId: material.sourceId ?? null },
           token: (prev?.token ?? 0) + 1,
         }));
-        setPage('flashcards');
+        goPage('flashcards');
       } catch (e) {
         /* 失败也要让用户知道，而不是点了没反应 */
         setPendingAiCards((prev) => ({
@@ -2264,10 +2280,10 @@ interface PlanDraft {
           error: e instanceof Error ? e.message : 'AI 没能写出卡',
           token: (prev?.token ?? 0) + 1,
         }));
-        setPage('flashcards');
+        goPage('flashcards');
       }
     },
-    [handleMakeFlashcards],
+    [handleMakeFlashcards, goPage],
   );
 
   // ---------------------------------------------------------------------------
@@ -2371,7 +2387,10 @@ interface PlanDraft {
 
   const navigate = useCallback(
     async (id: PageId) => {
-      setPage(id);
+      /* 走 goPage 记下来路（2026-12-21）：否则从错题/开始学习跳进做题页后
+         左上角没有返回键。侧栏点击那一路先 goPage(id, false) 清栈，
+         这里再 goPage(id) 时 prev === next，不会重复压栈。 */
+      goPage(id);
       if (id === 'review') {
         /*
          * 进做题前重读一次评分规则。
@@ -2395,7 +2414,7 @@ interface PlanDraft {
         await computeDueCards();
       }
     },
-    [computeDueCards, library],
+    [computeDueCards, library, goPage],
   );
 
   /**
@@ -2421,9 +2440,9 @@ interface PlanDraft {
        * 「一进来就是空白 / 上一轮的结果页」。只改 key 最省事也最可靠。
        */
       bumpLayer('practice');
-      setPage('practice');
+      goPage('practice');
     },
-    [bumpLayer],
+    [bumpLayer, goPage],
   );
 
   /**
@@ -3296,9 +3315,9 @@ interface PlanDraft {
       setReplanNote(
         [bindNote, presearchNote].filter((x): x is string => !!x).join(' ') || null,
       );
-      setPage('mapTree');
+      goPage('mapTree');
     },
-    [orderSourceRoute, readSearchKey, searchViaCurrentBackend, sourceService, trees, library, resolveBackend, flashcardsService, decks],
+    [orderSourceRoute, readSearchKey, searchViaCurrentBackend, sourceService, trees, library, resolveBackend, flashcardsService, decks, goPage],
   );
 
   /**
@@ -3693,17 +3712,9 @@ interface PlanDraft {
     setPickSession(null);
     if (!s) return;
     setResumeSectionId(s.sectionId);
-    /*
-     * ⚠️ 不在 setPage 的 updater 里 pop 栈 —— updater 在严格模式下会被
-     * 调两次，栈会被退两下。照 closeReader 的做法：副作用放外面。
-     */
-    const top = navStackRef.current[navStackRef.current.length - 1];
-    if (top === 'mapTree') {
-      navStackRef.current.pop();
-      setCanGoBack(navStackRef.current.length > 0);
-    }
-    setPage('mapTree');
-  }, [pickSession]);
+    /* 退掉返回栈里指向地图二级页的那一跳，再回去（副作用在 updater 外） */
+    goBackTo('mapTree');
+  }, [pickSession, goBackTo]);
 
   /** 会话里这一节当前已绑的 id（横幅计数与「已绑上」的唯一来源：树） */
   const pickBoundIds = useMemo(() => {
@@ -4139,7 +4150,7 @@ interface PlanDraft {
              * 错题没有独立入口页，走做题页是对的 ——
              * 那里本来就有「错题巩固」这一档。
              */
-            if (kind === 'make-questions') setPage('decks');
+            if (kind === 'make-questions') goPage('decks');
             else void navigate('review');
           }}
         />
@@ -4164,7 +4175,7 @@ interface PlanDraft {
           onCreate={createTreeFor}
           onOpen={(sourceId) => {
             setOpenTreeSourceId(sourceId);
-            setPage('mapTree');
+            goPage('mapTree');
           }}
         />
       ) : page === 'mapTree' ? (
@@ -4183,11 +4194,11 @@ interface PlanDraft {
             stats={treeStats}
             onBack={() => {
               setOpenTreeSourceId(null);
-              setPage('flow');
+              goBackTo('flow');
             }}
             onTasksChange={(sectionId, next) => updateSectionTasks(sectionId, next)}
-            onGoFlashcards={() => setPage('flashcards')}
-            onGoPractice={() => setPage('decks')}
+            onGoFlashcards={() => goPage('flashcards')}
+            onGoPractice={() => goPage('decks')}
             onReplan={replanOpenTree}
             onDelete={async () => {
               if (openTreeSourceId) await deleteTree(openTreeSourceId);
@@ -4221,7 +4232,7 @@ interface PlanDraft {
             onCreate={createTreeFor}
             onOpen={(sourceId) => {
               setOpenTreeSourceId(sourceId);
-              setPage('mapTree');
+              goPage('mapTree');
             }}
           />
         )
@@ -4230,7 +4241,7 @@ interface PlanDraft {
           exam={examService}
           decks={decks}
           sourceService={sourceService}
-          onOpenDecks={() => setPage('decks')}
+          onOpenDecks={() => goPage('decks')}
           /*
             AI 评分（2026-11-17 方案 3）。
             复用做题页那套 handleShortGrade —— 同一个 grade-short 提示词、
@@ -4441,7 +4452,7 @@ interface PlanDraft {
               ...(quote !== undefined ? { quote } : {}),
             })
           }
-          onOpenKnowledge={() => setPage('knowledge')}
+          onOpenKnowledge={() => goPage('knowledge')}
           /*
             挂在**题目**上的手写笔记，点击回到那道题（2026-11-19）。
             用户报的原问题是「点击跳到了原文而不是题目」——
@@ -4475,7 +4486,7 @@ interface PlanDraft {
            * 「只能定位到页面，不能具体到句子」。
            */
           onLocateSource={(target) => openReader(target.sourceId, target)}
-          onOpenDecks={() => setPage('decks')}
+          onOpenDecks={() => goPage('decks')}
           autoStartReview={autoReview}
           onAutoStartConsumed={() => setAutoReview(false)}
           reviewQueue={reviewQueue}
@@ -4519,7 +4530,7 @@ interface PlanDraft {
           oralScopeLocked={oralScopeLocked}
         />
       ) : page === 'guide' ? (
-        <GuidePage onNavigate={(id) => setPage(id)} />
+        <GuidePage onNavigate={(id) => goPage(id)} />
       ) : page === 'tasks' ? (
         <TasksPage
           sourceService={sourceService}
@@ -4528,9 +4539,9 @@ interface PlanDraft {
           knowledge={knowledgeService}
           onOpenOrganize={(sourceId) => {
             setOrganizeSourceId(sourceId);
-            setPage('organize');
+            goPage('organize');
           }}
-          onOpenDecks={() => setPage('decks')}
+          onOpenDecks={() => goPage('decks')}
           /*
             去「文档解析」页并选中那份资料（2026-11-17）。
             用户要求未完成/进行中的任务能点进去「查看进度或重新进行」——
@@ -4538,10 +4549,10 @@ interface PlanDraft {
           */
           onOpenParse={(sourceId) => {
             setParseSourceId(sourceId);
-            setPage('parse');
+            goPage('parse');
           }}
           /* AI 组卷记录 → 模拟考页（2026-11-17） */
-          onOpenExam={() => setPage('exam')}
+          onOpenExam={() => goPage('exam')}
           /*
             任务记录删除（2026-11-08）。
             只删记录，不动知识点/题目 —— 服务层注释里写了理由。
@@ -4578,10 +4589,10 @@ interface PlanDraft {
           knowledge={knowledge}
           sourceService={sourceService}
           decks={decks}
-          onOpenKnowledge={() => setPage('knowledge')}
+          onOpenKnowledge={() => goPage('knowledge')}
           onOpenOrganize={(sourceId) => {
             setOrganizeSourceId(sourceId);
-            setPage('organize');
+            goPage('organize');
           }}
         />
       ) : page === 'wrongbook' ? (
@@ -4678,7 +4689,7 @@ interface PlanDraft {
           onOpenAnchor={(t) => openReader(t.sourceId, t)}
           onOpenOrganize={(sourceId) => {
             setOrganizeSourceId(sourceId);
-            setPage('organize');
+            goPage('organize');
           }}
           /*
             知识点删除（2026-11-08）。
@@ -4745,7 +4756,7 @@ interface PlanDraft {
                    */
                   setPickingFor(null);
                   setShowFlashcardsFromKnowledge(true);
-                  setPage('book');
+                  goPage('book');
                 }
               : pickingFor === 'oral'
                 ? async (ids) => {
@@ -4772,7 +4783,7 @@ interface PlanDraft {
                     selectionOralRef.current = true;
                     setOralScopeLocked(true);
                     setAutoOral(true);
-                    setPage('book');
+                    goPage('book');
                   }
                 : undefined
           }
@@ -4824,9 +4835,9 @@ interface PlanDraft {
            * 复习巩固页自己会说明。
            */
           onOpenReviewBook={() => goPage('book')}
-          onOpenFlashcards={() => setPage('flashcards')}
-          onOpenKnowledge={() => setPage('knowledge')}
-          onOpenDecks={() => setPage('decks')}
+          onOpenFlashcards={() => goPage('flashcards')}
+          onOpenKnowledge={() => goPage('knowledge')}
+          onOpenDecks={() => goPage('decks')}
         />
       ) : page === 'review' ? (
         <PracticePage
@@ -4838,10 +4849,10 @@ interface PlanDraft {
           freshCards={freshCards}
           dueTotal={queueTotal}
           onStart={startPractice}
-          onOpenDecks={() => setPage('decks')}
+          onOpenDecks={() => goPage('decks')}
           onOpenOrganize={() => {
             setOrganizeSourceId(null);
-            setPage('organize');
+            goPage('organize');
           }}
         />
       ) : page === 'practice' ? (
@@ -4872,11 +4883,14 @@ interface PlanDraft {
              */
             onFinish={() => {
               setTasks((s) => dropPage(s, 'practice'));
-              void navigate('review');
+              /* 结束这一轮：退回选题页，退掉栈里那一跳并重算到期卡 */
+              goBackTo('review');
+              void computeDueCards();
             }}
             onExit={() => {
               setTasks((s) => dropPage(s, 'practice'));
-              void navigate('review');
+              goBackTo('review');
+              void computeDueCards();
             }}
           />
         )
@@ -4899,7 +4913,7 @@ interface PlanDraft {
           onOpenSourceAtPage={(source, page) => openReader(source.id, { sourceId: source.id, page })}
           onOrganizeSource={(source) => {
             setOrganizeSourceId(source.id);
-            setPage('organize');
+            goPage('organize');
           }}
           onImported={() => void refreshData()}
         />
@@ -4927,7 +4941,11 @@ interface PlanDraft {
           target={readerTarget}
           /* 回到**来时那一页**（原来一律回「资料」，从错题进来时等于回不去） */
           onBack={closeReader}
-          backLabel={readerFrom ? PAGE_LABEL_FOR_BACK[readerFrom] : undefined}
+          backLabel={
+            readerFrom
+              ? (PAGE_LABEL_FOR_BACK[readerFrom] ?? pageById(readerFrom).label)
+              : undefined
+          }
           /*
            * 划选提问（2026-11-10）。
            *
@@ -4963,7 +4981,7 @@ interface PlanDraft {
           onOpenReader={(sourceId) => openReader(sourceId, null)}
           onOpenOrganize={(sourceId) => {
             setOrganizeSourceId(sourceId);
-            setPage('organize');
+            goPage('organize');
           }}
           /*
            * 云端 OCR 那条路（2026-11-15，用户要求）。
@@ -4991,7 +5009,7 @@ interface PlanDraft {
           knowledge={knowledge}
           backends={backends}
           initialSourceId={organizeSourceId}
-          onBack={() => setPage('sources')}
+          onBack={() => goBackTo('sources')}
           onChanged={() => {
             /* 改的是题库/资料结构 → 卡片池必须重算（见 refreshData 注释） */
             void refreshData();
@@ -5004,7 +5022,7 @@ interface PlanDraft {
           onOpenParse={(sourceId) => {
             /* 2026-11-11：整理页给一句「去文档解析」的提醒，点了跳过去 */
             setOrganizeSourceId(sourceId);
-            setPage('parse');
+            goPage('parse');
           }}
         />
       ) : page === 'decks' ? (
@@ -5016,10 +5034,10 @@ interface PlanDraft {
           reviewService={reviewService}
           initialDeckId={openedDeckId}
           onGenerated={() => void refreshData()}
-          onOpenSources={() => setPage('sources')}
+          onOpenSources={() => goPage('sources')}
           onOpenOrganize={(sourceId) => {
             setOrganizeSourceId(sourceId);
-            setPage('organize');
+            goPage('organize');
           }}
           onOpenSource={(sourceId) => openReader(sourceId, null)}
           onChanged={() => {
@@ -5129,7 +5147,7 @@ interface PlanDraft {
           hasSources={hasSources}
           connected={conn.connected}
           modelName={conn.modelName}
-          onOpenSources={() => setPage('sources')}
+          onOpenSources={() => goPage('sources')}
           /*
            * 首页各行的「点进去」（2026-11-13 深夜）。
            *
@@ -5159,7 +5177,7 @@ interface PlanDraft {
           onOpenMapSource={(sourceId) => {
             if (trees[sourceId]) {
               setOpenTreeSourceId(sourceId);
-              setPage('mapTree');
+              goPage('mapTree');
             } else {
               /*
                * 还没建地图：回一级页。
@@ -5167,7 +5185,7 @@ interface PlanDraft {
                * 管，跨组件传"聚焦某行"要再加一层 prop —— 这一轮先做
                * "回到正确页面"，不假装做到了高亮。
                */
-              setPage('flow');
+              goPage('flow');
             }
           }}
           onOpenSourceAt={(source, page) =>
@@ -5178,7 +5196,7 @@ interface PlanDraft {
           }
           onOpenWrongCard={(cardId) => {
             setWrongFocus((prev) => ({ cardId, token: prev.token + 1 }));
-            setPage('wrongbook');
+            goPage('wrongbook');
           }}
           /*
            * 必须走 navigate，不能 setPage('review')。
@@ -5199,7 +5217,7 @@ interface PlanDraft {
            * 现在与「开始学习」一致，走真正的今日复习会话。
            */
           onStartReview={() => void startTodayReview()}
-          onOpenDecks={() => setPage('decks')}
+          onOpenDecks={() => goPage('decks')}
           onOpenDeck={(deckId) => {
             /*
              * 首页点「最近在练的题组」某一行：跳过去并展开那一个。
@@ -5207,10 +5225,10 @@ interface PlanDraft {
              * initialDeckId 驱动的 effect，顺序反了它拿到的还是旧值。
              */
             setOpenedDeckId(deckId);
-            setPage('decks');
+            goPage('decks');
           }}
-          onOpenMap={() => setPage('flow')}
-          onOpenWrongBook={() => setPage('wrongbook')}
+          onOpenMap={() => goPage('flow')}
+          onOpenWrongBook={() => goPage('wrongbook')}
           loadCards={loadCards}
           decks={decks}
           knowledge={knowledge}
@@ -5219,11 +5237,11 @@ interface PlanDraft {
           widgets={homeWidgets}
           quote={dailyQuote}
           todos={homeTodos}
-          onOpenBoard={() => setPage('board')}
+          onOpenBoard={() => goPage('board')}
           /* 今日学习卡的「开始学新题」→ 开始学习页（那里有三种模式的入口） */
-          onOpenStudy={() => setPage('study')}
-          onStartFocus={() => setPage('focus')}
-          onOpenSettings={() => setPage('settings')}
+          onOpenStudy={() => goPage('study')}
+          onStartFocus={() => goPage('focus')}
+          onOpenSettings={() => goPage('settings')}
         />
       ) : page === 'generate' ? (
         /*
@@ -5250,10 +5268,10 @@ interface PlanDraft {
            */
           initialVariant={variantPreselect}
           onGenerated={() => void refreshData()}
-          onOpenSources={() => setPage('sources')}
+          onOpenSources={() => goPage('sources')}
           onOpenOrganize={(sourceId) => {
             setOrganizeSourceId(sourceId);
-            setPage('organize');
+            goPage('organize');
           }}
           onOpenSource={(sourceId) => openReader(sourceId, null)}
           onChanged={() => {
@@ -5263,9 +5281,12 @@ interface PlanDraft {
           }}
         />
       ) : (
-        <Placeholder page={page} onBack={() => setPage('today')} />
+        <Placeholder page={page} onBack={() => goBackTo('today')} />
       )
   );
+
+  /* 返回栈顶：非阅读器页的返回按钮用它显示「返回上一页」的目标页名 */
+  const backStackTop = navStackRef.current[navStackRef.current.length - 1];
 
   return (
     <AppShell
@@ -5310,8 +5331,12 @@ interface PlanDraft {
       canGoBack={page === 'reader' ? readerFrom !== null : canGoBack}
       backToLabel={
         page === 'reader'
-          ? (readerFrom ? PAGE_LABEL_FOR_BACK[readerFrom] : null)
-          : null
+          ? readerFrom
+            ? (PAGE_LABEL_FOR_BACK[readerFrom] ?? pageById(readerFrom).label)
+            : null
+          : backStackTop
+            ? (PAGE_LABEL_FOR_BACK[backStackTop] ?? pageById(backStackTop).label)
+            : null
       }
     >
       {/*
@@ -5392,14 +5417,16 @@ interface PlanDraft {
 /**
  * 阅读器返回按钮上该写哪一页的名字（2026-11-09）。
  *
- * 只列**会跳到阅读器的**那些页。其它页永远不会成为来源，
- * 列进来只是噪音，还会让人以为从别处也能进阅读器。
+ * 列**会跳到阅读器的**那些页，给它们写更好听的名字（其余页用页面注册表里的
+ * label 兜底 —— 见下面 backToLabel 的 `?? pageById(...).label`）。
  *
  * 为什么按钮上要写具体页名而不是笼统的「返回」：
  * 用户从错题页跳进原文，最怕的是「返回后不知道自己在哪」。
  * 写着「返回错题与待巩固」比一个箭头清楚得多。
  */
 const PAGE_LABEL_FOR_BACK: Partial<Record<PageId, string>> = {
+  /* 首页的「资料阅读」行也直接开阅读器（2026-11-13 起）→ 返回时写「返回学习库」 */
+  today: '学习库',
   wrongbook: '错题与待巩固',
   knowledge: '知识库',
   organize: '整理知识点',

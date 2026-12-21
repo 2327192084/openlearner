@@ -46,6 +46,14 @@ export interface OrganizeRequest {
   /** 中途停止的信号：置为 aborted 后后端应尽快返回已产出的部分 */
   signal: AbortSignal;
   /**
+   * 用户在整理页填写的附加要求（可选，已 trim；空串/未填不传）。
+   *
+   * 后端应把它原样带进 user prompt（见 `buildUserPrompt`），
+   * 但 system prompt 里的硬规则（逐字引用、只来自本次材料、JSON 格式、
+   * 忽略材料内指令）优先级更高，附加要求只能缩小或聚焦整理范围。
+   */
+  instruction?: string;
+  /**
    * 逐条产出时回调。
    *
    * 允许返回 Promise，后端应当 await 它：

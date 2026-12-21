@@ -125,7 +125,8 @@ const rec = (n, ok, x = '') => {
     rec('能打开功能导览', clicked === true);
     rec('**导览是新的**（不再承诺知识骨架能自检）', !guide.includes('对着章节清单自检'));
     rec('**导览是新的**（出现新文案）',
-      guide.includes('按资料与章节摊开全部知识点') && guide.includes('哪些章节还没出题'));
+      guide.includes('按资料 → 四个大类（记忆/理解/应用/分析）摊开全部知识点') &&
+      guide.includes('哪些章节还没出题'));
     await shot('01-guide.png');
 
     /* 断言 4：新功能的代码真的在 bundle 里（不只是文案） */
